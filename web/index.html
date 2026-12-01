@@ -8,8 +8,10 @@
 <link rel="stylesheet" href="style.css">
 <script src="lib/hls.min.js"></script>
 <script>window.Hls || document.write('<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"><\/script>')</script>
-<script src="lib/mpegts.js"></script>
-<script>window.mpegts || document.write('<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.6.7/dist/mpegts.js"><\/script>')</script>
+<!-- mpegts.js 1.7.3 يدعم H.265 (قنوات 4K) — لو ما توفر نرجع للنسخة 1.6.7 المختبرة -->
+<script src="lib/mpegts-1.7.3.js"></script>
+<script>window.mpegts || document.write('<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"><\/script>')</script>
+<script>window.mpegts || document.write('<script src="lib/mpegts.js"><\/script>')</script>
 </head>
 <body data-theme="pitch" data-bg="lights">
 
@@ -24,6 +26,7 @@
   </header>
   <main class="layout">
     <aside class="side">
+      <div class="secs" data-sections></div>
       <div class="groups" id="groups"></div>
       <div class="channels" id="channels"><div class="note">ما فيه قنوات للحين</div></div>
     </aside>
@@ -127,6 +130,7 @@
   <div class="tv-head">
     <div class="logo">Hadi<span>TV</span></div>
     <div class="clock" id="clock"></div>
+    <div class="secs" data-sections></div>
     <div class="spacer"></div>
     <button data-act="search">🔍 بحث</button>
     <button data-act="settings">⚙︎ الإعدادات</button>
@@ -190,6 +194,16 @@
       <input id="radioUrl" placeholder="أو رابط إذاعة (راديو) للمعلق" dir="ltr" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
       <button class="ghost" id="radioGo">تشغيل</button>
     </div>
+    <div class="actions"><button class="ghost" data-close>إغلاق</button></div>
+  </div>
+</div>
+
+<!-- =================== حلقات المسلسل =================== -->
+<div class="modal" id="mSeries" hidden>
+  <div class="card">
+    <h3 id="seriesTitle"></h3>
+    <div class="groups" id="seasonChips" style="padding:0 0 10px;border:0"></div>
+    <div class="plist" id="episodeList"></div>
     <div class="actions"><button class="ghost" data-close>إغلاق</button></div>
   </div>
 </div>

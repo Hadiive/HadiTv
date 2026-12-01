@@ -28,6 +28,7 @@ jobs:
           mkdir -p android/app/src/main/assets/web/lib
           cp web/index.html web/style.css web/app.js android/app/src/main/assets/web/
           cp web/lib/mpegts.js android/app/src/main/assets/web/lib/
+          curl -fsSL -o android/app/src/main/assets/web/lib/mpegts-1.7.3.js https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js
           curl -fsSL -o android/app/src/main/assets/web/lib/hls.min.js https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js
 
       - name: Build APK

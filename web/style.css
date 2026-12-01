@@ -184,3 +184,9 @@ body.tv .modal .ch{padding:14px}
 /* تحسين الصورة */
 #fx{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;background:#000}
 body.fxon #fx{display:block}
+
+/* الأقسام: مباشر / أفلام / مسلسلات */
+.secs{display:flex;gap:6px;padding:12px 12px 0}
+.secs .sec{flex:1;font-size:13px;padding:8px 6px;white-space:nowrap}
+.tv-head .secs{padding:0;flex:none}
+.tv-head .secs .sec{font-size:20px;padding:12px 20px;border-radius:14px;flex:none}

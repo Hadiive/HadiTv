@@ -171,6 +171,19 @@ class H(BaseHTTPRequestHandler):
             if q.get("username", [""])[0] not in ("u", "u2") or q.get("password", [""])[0] != "p":
                 return self.out(200, b'{"user_info":{"auth":0}}', "application/json")
             act = q.get("action", [""])[0]
+            import json
+            if act == "get_vod_categories":
+                return self.out(200, b'[{"category_id":"7","category_name":"Action Movies"}]', "application/json")
+            if act == "get_vod_streams":
+                return self.out(200, json.dumps([{"stream_id": 201, "name": "Test Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"}]).encode(), "application/json")
+            if act == "get_series_categories":
+                return self.out(200, b'[{"category_id":"9","category_name":"Drama"}]', "application/json")
+            if act == "get_series":
+                return self.out(200, json.dumps([{"series_id": 301, "name": "Test Series", "cover": "", "category_id": "9"}]).encode(), "application/json")
+            if act == "get_series_info":
+                eps = {"1": [{"id": "401", "episode_num": 1, "title": "Pilot", "container_extension": "mp4"}, {"id": "402", "episode_num": 2, "title": "Two", "container_extension": "mp4"}],
+                       "2": [{"id": "403", "episode_num": 1, "title": "S2", "container_extension": "mp4"}]}
+                return self.out(200, json.dumps({"info": {"name": "Test Series"}, "episodes": eps}).encode(), "application/json")
             if act == "get_live_categories":
                 return self.out(200, b'[{"category_id":"1","category_name":"Sports"},{"category_id":"2","category_name":"Tones"}]', "application/json")
             if act == "get_live_streams":
@@ -185,6 +198,14 @@ class H(BaseHTTPRequestHandler):
             lines = ["#EXTM3U"] + [f'#EXTINF:-1 tvg-name="XT {v}" group-title="M3U",XT {v}\n{base}/live/u/p/{k}.m3u8' for k, v in XT_CH.items()]
             lines.append(f'#EXTINF:-1 group-title="VOD",Some Movie\n{base}/movie/u/p/99.mp4')
             return self.out(200, "\n".join(lines).encode(), "audio/x-mpegurl")
+        if re.match(r"^/xtream/(movie|series)/u/p/\d+\.mp4$", p):
+            data = open(os.path.join(MEDIA, "movie.mp4"), "rb").read()
+            rng = self.headers.get("Range")
+            if rng:
+                a, _, z = rng.replace("bytes=", "").partition("-")
+                a = int(a or 0); z = int(z) if z else len(data) - 1
+                return self.out(206, data[a:z + 1], "video/mp4", {"Content-Range": f"bytes {a}-{z}/{len(data)}", "Accept-Ranges": "bytes"})
+            return self.out(200, data, "video/mp4", {"Accept-Ranges": "bytes"})
         m = re.match(r"^/xtream/live/(u|u2)/p/(\d+)\.(m3u8|ts)$", p)
         if m:
             user, sid, ext = m.groups()

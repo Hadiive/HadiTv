@@ -56,6 +56,12 @@ function buildSwatches() {
 
 /* ================= القنوات ================= */
 let channels = [], groups = [], curGroup = "__all";
+// المكتبة: مباشر / أفلام / مسلسلات — "channels" تبقى القنوات المباشرة (المزامنة والبحث والاحتياطي يستخدمونها)
+const LIB = { live: [], movie: [], series: [] };
+let section = "live";
+const SECTION_NAMES = { live: "📺 مباشر", movie: "🎬 أفلام", series: "🍿 مسلسلات" };
+const items = () => LIB[section] || [];
+function entryKind(c) { const p = c.url.split("?")[0]; return /\/movie\//i.test(p) ? "movie" : /\/series\//i.test(p) ? "series" : "live"; }
 let favs = new Set(LS.get("favs", []));
 let recents = LS.get("recents", []);
 let cur = null, commCh = null, memFileText = null;
@@ -109,6 +115,27 @@ function parseXtream(server, user, pass) {
   return { server: u.origin + path, user: (user || "").trim(), pass: (pass || "").trim() };
 }
 let XT = null;   // بيانات Xtream (لجدول البرامج)
+// الأفلام والمسلسلات تتحمل بالخلفية بعد القنوات عشان التطبيق يفتح بسرعة
+async function loadXtreamVod(base, server, user, pass) {
+  const u = encodeURIComponent(user), p = encodeURIComponent(pass);
+  try {
+    const [vc, vs] = await Promise.all([getJSON(base + "&action=get_vod_categories"), getJSON(base + "&action=get_vod_streams")]);
+    const cm = {}; (Array.isArray(vc) ? vc : []).forEach(c => cm[c.category_id] = c.category_name);
+    LIB.movie = (Array.isArray(vs) ? vs : []).filter(x => x && x.stream_id != null).map(x => ({
+      name: String(x.name || "فيلم").trim(), logo: x.stream_icon || "", group: cm[x.category_id] || "أخرى", kind: "movie",
+      url: `${server}/movie/${u}/${p}/${x.stream_id}.${x.container_extension || "mp4"}` }));
+  } catch (e) { /* السيرفر ما يدعم الأفلام */ }
+  try {
+    const [sc, ss] = await Promise.all([getJSON(base + "&action=get_series_categories"), getJSON(base + "&action=get_series")]);
+    const cm = {}; (Array.isArray(sc) ? sc : []).forEach(c => cm[c.category_id] = c.category_name);
+    LIB.series = (Array.isArray(ss) ? ss : []).filter(x => x && x.series_id != null).map(x => ({
+      name: String(x.name || "مسلسل").trim(), logo: x.cover || "", group: cm[x.category_id] || "أخرى", kind: "series",
+      sid: x.series_id, url: `series:${x.series_id}` }));
+  } catch (e) { /* السيرفر ما يدعم المسلسلات */ }
+  XT.vod = { server, u, p };
+  renderSections();
+  if (section !== "live") refreshLists();
+}
 async function loadXtream(src) {
   const { server, user, pass } = parseXtream(src.server, src.user, src.pass);
   if (!user || !pass) throw new Error("اكتب اسم المستخدم وكلمة المرور");
@@ -126,12 +153,12 @@ async function loadXtream(src) {
       name: String(s.name || "قناة").trim(), logo: s.stream_icon || "", group: cm[s.category_id] || "أخرى", sid: s.stream_id,
       url: `${server}/live/${encodeURIComponent(user)}/${encodeURIComponent(pass)}/${s.stream_id}.m3u8`
     }));
-    if (list.length) return list;
+    if (list.length) { loadXtreamVod(base, server, user, pass); return list; }
   }
   // بعض السيرفرات تقفل الـ API: نجرب قائمة M3U من نفس الحساب
   try {
     const list = parseM3U(await getText(`${server}/get.php?${q}&type=m3u_plus&output=m3u8`));
-    if (list.length) return list.filter(c => !/\/(movie|series)\//i.test(c.url));
+    if (list.length) return list;
   } catch (e) { /* نكمل للرسالة تحت */ }
   if (apiErr && /404/.test(apiErr.message)) throw new Error("رابط السيرفر غلط (404) — اكتب الرابط بس، مثل http://example.com:8080");
   throw apiErr || new Error("ما قدرت أتصل بالسيرفر — تأكد من الرابط");
@@ -147,22 +174,88 @@ async function loadSource() {
     else channels = parseM3U(memFileText || LS.get("fileText", ""));
   } catch (e) { listNote("ما قدرت أحمّل القائمة: " + e.message); toast("ما قدرت أحمّل القائمة"); return; }
   if (!channels.length) { listNote("القائمة فاضية"); return; }
-  const seen = new Set(); groups = [];
-  channels.forEach(c => { if (!seen.has(c.group)) { seen.add(c.group); groups.push(c.group); } });
-  if (!["__all", "__fav", "__rec"].includes(curGroup) && !seen.has(curGroup)) curGroup = "__all";
-  renderGroups(); renderChannels(); renderTV();
+  // قوائم M3U فيها أفلام ومسلسلات مع القنوات: نفرزها حسب الرابط
+  const all = channels; LIB.live = []; if (src.type !== "xtream") { LIB.movie = []; LIB.series = []; }
+  all.forEach(c => { c.kind = c.kind || entryKind(c); (LIB[c.kind] || LIB.live).push(c); });
+  channels = LIB.live;
+  renderSections(); refreshLists();
   const last = LS.get("last", null), c = last && channels.find(x => x.url === last);
   if (c && !cur) { cur = c; setNow(c.name); renderChannels(); centerMsg("<div><b>" + esc(c.name) + "</b><br>اختر القناة للتشغيل</div>"); }
 }
 
+// مسلسل من Xtream: نجيب الحلقات أول. غير كذا: نشغّل على طول
+function openItem(c) { if (c.kind === "series" && c.sid != null) openSeries(c); else playMain(c); }
+async function openSeries(s) {
+  $("#seriesTitle").textContent = s.name; $("#seasonChips").innerHTML = ""; $("#episodeList").innerHTML = '<div class="note">جاري تحميل الحلقات…</div>';
+  $("#mSeries").hidden = false;
+  let info;
+  try { info = await getJSON(`${XT.base}&action=get_series_info&series_id=${s.sid}`); }
+  catch (e) { $("#episodeList").innerHTML = '<div class="note">ما قدرت أجيب الحلقات</div>'; return; }
+  const eps = (info && info.episodes) || {}, seasons = Object.keys(eps).sort((a, b) => a - b);
+  if (!seasons.length) { $("#episodeList").innerHTML = '<div class="note">ما فيه حلقات</div>'; return; }
+  const { server, u, p } = XT.vod;
+  const show = sn => {
+    $$("#seasonChips .chip").forEach(b => b.classList.toggle("on", b.dataset.s === sn));
+    const box = $("#episodeList"); box.innerHTML = "";
+    (eps[sn] || []).forEach(e => {
+      const ep = { name: `${s.name} — م${sn} ح${e.episode_num || ""}${e.title && !String(e.title).includes(s.name) ? " · " + e.title : ""}`,
+        logo: (e.info && e.info.movie_image) || s.logo, group: s.group, kind: "episode",
+        url: `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}` };
+      const done = (LS.get("pos", {})[ep.url] || 0) > 0;
+      box.appendChild(chRow({ ...ep, name: (done ? "▶︎ " : "") + ep.name }, () => { closeModals(); playMain(ep); }, false));
+    });
+    setTimeout(() => { const f = $("#episodeList .ch"); if (f && isTV()) f.focus(); }, 30);
+  };
+  seasons.forEach(sn => { const b = document.createElement("button"); b.className = "chip"; b.dataset.s = sn; b.textContent = "الموسم " + sn; b.onclick = () => show(sn); $("#seasonChips").appendChild(b); });
+  show(seasons[0]);
+}
+// الأفلام والحلقات: نكمل من وين وقفت
+const nearEnd = () => Math.min(90, vA.duration * 0.05);   // آخر الفيلم = خلص
+const isVod = c => c && (c.kind === "movie" || c.kind === "episode" || (c.kind === "series" && c.sid == null));
+setInterval(() => {
+  if (!isVod(cur) || vA.paused || !isFinite(vA.duration) || vA.currentTime < 30) return;
+  const m = LS.get("pos", {}); m[cur.url] = vA.currentTime > vA.duration - nearEnd() ? 0 : Math.floor(vA.currentTime);
+  const keys = Object.keys(m); if (keys.length > 300) delete m[keys[0]];
+  LS.set("pos", m);
+}, 10000);
+vA.addEventListener("loadedmetadata", () => {
+  if (!isVod(cur) || !isFinite(vA.duration)) return;
+  const t = LS.get("pos", {})[cur.url] || 0;
+  if (t > 30 && t < vA.duration - nearEnd()) { vA.currentTime = t; toast("كمّلنا من وين وقفت"); }
+});
+setInterval(() => { const v = isVod(cur); $("#liveBadge").hidden = v; setAll("[data-live]", e => e.hidden = v); }, 1000);
+
+function refreshLists() {
+  const seen = new Set(); groups = [];
+  items().forEach(c => { if (!seen.has(c.group)) { seen.add(c.group); groups.push(c.group); } });
+  if (!["__all", "__fav", "__rec"].includes(curGroup) && !seen.has(curGroup)) curGroup = "__all";
+  renderGroups(); renderChannels(); renderTV();
+}
+function setSection(sec) {
+  if (!LIB[sec]) return;
+  section = sec; curGroup = "__all"; $("#search").value = "";
+  renderSections(); refreshLists();
+  if (!items().length) listNote(sec === "live" ? "ما فيه قنوات" : "ما فيه " + (sec === "movie" ? "أفلام" : "مسلسلات") + " في اشتراكك (أو لسا تتحمل…)");
+}
+function renderSections() {
+  setAll("[data-sections]", box => {
+    box.innerHTML = "";
+    for (const k of ["live", "movie", "series"]) {
+      const b = document.createElement("button"); b.className = "sec" + (k === section ? " on" : "");
+      b.textContent = SECTION_NAMES[k] + (LIB[k].length && k !== "live" ? ` (${LIB[k].length})` : "");
+      b.onclick = () => setSection(k);
+      box.appendChild(b);
+    }
+  });
+}
 function listNote(t) { $("#channels").innerHTML = '<div class="note">' + esc(t) + "</div>"; $("#tvGrid").innerHTML = '<div class="note">' + esc(t) + "</div>"; }
 function groupList() { return [["__all", "الكل"], ["__fav", "★ المفضلة"], ["__rec", "🕘 الأخيرة"], ...groups.map(x => [x, x])]; }
 
 function filtered(q, group) {
   q = (q || "").trim().toLowerCase();
   let list;
-  if (group === "__rec") list = recents.map(u => channels.find(c => c.url === u)).filter(Boolean);
-  else list = channels.filter(c => group === "__all" || (group === "__fav" ? favs.has(c.url) : c.group === group));
+  if (group === "__rec") list = recents.map(u => items().find(c => c.url === u)).filter(Boolean);
+  else list = items().filter(c => group === "__all" || (group === "__fav" ? favs.has(c.url) : c.group === group));
   return q ? list.filter(c => c.name.toLowerCase().includes(q)) : list;
 }
 
@@ -202,7 +295,7 @@ function renderChannels() {
   if (!channels.length) return;
   if (!visible.length) { box.innerHTML = '<div class="note">' + (curGroup === "__fav" ? "ما أضفت قنوات للمفضلة" : "ما فيه نتائج") + "</div>"; return; }
   const f = document.createDocumentFragment();
-  visible.slice(0, 500).forEach(c => f.appendChild(chRow(c, playMain, true)));
+  visible.slice(0, 500).forEach(c => f.appendChild(chRow(c, openItem, true)));
   box.appendChild(f);
   if (visible.length > 500) box.insertAdjacentHTML("beforeend", '<div class="note">يعرض أول 500 — استخدم البحث</div>');
 }
@@ -231,7 +324,7 @@ function renderTVGrid() {
   visible.slice(0, 240).forEach(c => {
     const b = document.createElement("button"); b.className = "tcard";
     const n = document.createElement("div"); n.className = "nm"; n.textContent = (favs.has(c.url) ? "★ " : "") + c.name;
-    b.append(logoEl(c), n); b.onclick = () => playMain(c);
+    b.append(logoEl(c), n); b.onclick = () => openItem(c);
     f.appendChild(b);
   });
   g.appendChild(f);
@@ -1267,6 +1360,9 @@ document.addEventListener("keydown", e => {
 });
 
 /* ================= البداية ================= */
+// تحديث جديد: ننسى طرق التشغيل المحفوظة عشان القنوات تتجرب من جديد بالمكتبات الجديدة
+const APP_VERSION = 5;
+if (LS.get("ver", 0) !== APP_VERSION) { LS.set("eng", {}); LS.set("ver", APP_VERSION); }
 buildSwatches();
 applyLook();
 setFx(FX.level);

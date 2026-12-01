@@ -41,14 +41,16 @@ const state = page => page.evaluate(() => ({ t: vA.currentTime, paused: vA.pause
 
 // يراقب التشغيل N ثانية: كم تقدم وأطول توقف
 async function watch(page, secs) {
-  let prev = (await state(page)).t, adv = 0, stuck = 0, maxStuck = 0, names = new Set();
+  let prev = (await state(page)).t, adv = 0, stuck = 0, maxStuck = 0, pausedSecs = 0, names = new Set();
   for (let i = 0; i < secs; i++) {
     await sleep(1000);
     const s = await state(page); names.add(s.now);
     const d = s.t - prev; prev = s.t;
-    if (d > 0.05 && d < 30) { adv += d; stuck = 0; } else if (d <= 0.05) { stuck++; maxStuck = Math.max(maxStuck, stuck); }
+    // توقف مقصود (المزامنة توقف الصورة ثواني عشان تلحق المعلق) ما ينحسب تعليق
+    if (d > 0.05 && d < 30) { adv += d; stuck = 0; } else if (d <= 0.05 && !s.paused) { stuck++; maxStuck = Math.max(maxStuck, stuck); }
+    else if (s.paused) pausedSecs++;
   }
-  return { adv, maxStuck, names: [...names] };
+  return { adv, maxStuck, pausedSecs, names: [...names] };
 }
 async function waitPlaying(page, ms = 20000) {
   const t = Date.now();
@@ -251,6 +253,41 @@ test("Xtream: سيرفر غلط → رسالة واضحة", async (A) => {
   await sleep(4000);
   const t = await p.textContent("#channels");
   A(t.includes("404") && t.includes("رابط السيرفر غلط"), "الرسالة: " + t.trim());
+  await p.close2();
+});
+test("Xtream: الأفلام والمسلسلات ظاهرة وتشتغل، والفيلم يكمل من وين وقف", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
+  await sleep(3500);
+  const secs = await p.$$eval(".side .secs .sec", e => e.map(x => x.textContent));
+  A(secs.length === 3 && /أفلام \(1\)/.test(secs[1]) && /مسلسلات \(1\)/.test(secs[2]), "الأقسام: " + secs.join(" | "));
+  A(await p.evaluate(() => channels.length) === 5, "القنوات المباشرة باقية");
+  await p.click(".side .secs .sec:nth-child(2)"); await sleep(300);
+  A((await p.textContent("#channels")).includes("Test Movie"), "الفيلم ظاهر");
+  await p.click("#channels .ch"); A(await waitPlaying(p), "الفيلم اشتغل");
+  await p.evaluate(() => { vA.currentTime = 50; }); await sleep(11500);
+  const saved = await p.evaluate(() => Object.values(JSON.parse(localStorage.getItem("hadi.pos") || "{}"))[0]);
+  A(saved >= 50, "انحفظ مكان المشاهدة: " + saved);
+  await p.reload(); await sleep(3500);
+  await p.click(".side .secs .sec:nth-child(2)"); await sleep(300); await p.click("#channels .ch"); await waitPlaying(p); await sleep(1500);
+  A(await p.evaluate(() => vA.currentTime) >= 48, "كمّل من وين وقف: " + await p.evaluate(() => vA.currentTime.toFixed(0)));
+  await p.click(".side .secs .sec:nth-child(3)"); await sleep(300);
+  await p.click("#channels .ch"); await sleep(1500);
+  const eps = await p.$$eval("#episodeList .ch .nm", e => e.map(x => x.textContent));
+  A(eps.length === 2 && eps[0].includes("ح1"), "حلقات الموسم الأول: " + eps.join(" | "));
+  A((await p.$$("#seasonChips .chip")).length === 2, "موسمين");
+  await p.click("#seasonChips .chip:nth-child(2)"); await sleep(300);
+  A((await p.$$("#episodeList .ch")).length === 1, "الموسم الثاني");
+  await p.click("#episodeList .ch"); A(await waitPlaying(p), "الحلقة اشتغلت");
+  A(await p.evaluate(() => document.querySelector("#liveBadge").hidden), "ما يكتب 'مباشر' على الحلقة");
+  A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
+  await p.close2();
+});
+test("ملف M3U فيه أفلام ومسلسلات: تنفرز في أقسامها", async (A) => {
+  const list = [["Live 1", vod("S")], ["Movie A", FS + "/xtream/movie/u/p/201.mp4", "Movies"], ["Show S01E01", FS + "/xtream/series/u/p/401.mp4", "Shows"]];
+  const p = await open({ list });
+  A(await p.evaluate(() => [LIB.live.length, LIB.movie.length, LIB.series.length].join()) === "1,1,1", "الفرز صحيح");
+  await p.click(".side .secs .sec:nth-child(3)"); await sleep(300);
+  await p.click("#channels .ch"); A(await waitPlaying(p), "حلقة من M3U تشتغل مباشرة");
   await p.close2();
 });
 test("Xtream بدون HLS → يجرب .ts تلقائي", async (A) => {
@@ -558,7 +595,7 @@ test("واجهة التلفزيون بالريموت فقط (بدون ماوس)"
   A(!(await p.evaluate(() => document.body.classList.contains("watching"))), "رجوع ← الرئيسية");
   A(await p.evaluate(() => vA.paused), "وقف البث لما رجعنا");
   f = await focused(); A(f.cls.includes("tcard"), "التركيز رجع على القنوات");
-  await key("ArrowUp", 2); f = await focused(); A(f.text.includes("الإعدادات") || f.text.includes("بحث"), "فوق ← أزرار الأعلى: " + f.text);
+  await key("ArrowUp", 2); f = await focused(); A(f.inHome && /الإعدادات|بحث|مباشر|أفلام|مسلسلات/.test(f.text), "فوق ← أزرار الأعلى: " + f.text);
   await p.evaluate(() => document.querySelector('#tvHome [data-act="settings"]').focus()); await key("Enter"); await sleep(300);
   A(await p.evaluate(() => !document.querySelector("#mSettings").hidden), "الإعدادات انفتحت");
   await p.screenshot({ path: SHOTS + "/tv_settings.png" });
@@ -620,7 +657,8 @@ test("تشغيل طويل 3 دقائق بدون تعليق (بث مباشر + م
   await play(p, 0); await waitPlaying(p);
   await p.evaluate(() => setComm(channels[1]));
   const w = await watch(p, 180);
-  A(w.adv >= 165, `تقدم ${w.adv.toFixed(0)}ث من 180 (يشمل وقت ضبط المزامنة)`);
+  A(w.adv + w.pausedSecs >= 170, `تقدم ${w.adv.toFixed(0)}ث من 180 + ${w.pausedSecs}ث توقف مقصود للمزامنة`);
+  A(w.pausedSecs <= 8, `التوقف المقصود للمزامنة ${w.pausedSecs}ث (مرة وحدة)`);
   A(w.maxStuck <= 4, `أطول توقف ${w.maxStuck}ث`);
   A(await p.evaluate(() => !vB.paused && vB.currentTime > 100), "قناة المعلق شغالة");
   A(!p.errors.length, "بدون أخطاء");

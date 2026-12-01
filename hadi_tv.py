@@ -30,6 +30,7 @@ URI_ATTR = re.compile(r'URI="([^"]+)"')
 LIBS = {
     "hls.min.js": "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",
     "mpegts.js": "https://cdn.jsdelivr.net/npm/mpegts.js@1.6.7/dist/mpegts.js",
+    "mpegts-1.7.3.js": "https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js",   # يدعم H.265 (4K)
 }
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
