@@ -30,7 +30,8 @@
     <section class="stage" id="stage">
       <!-- المشغل (يتنقل بين الواجهتين بالـ CSS) -->
       <div class="player" id="playerBox">
-        <video id="vA" playsinline></video>
+        <video id="vA" playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+        <canvas id="fx"></canvas>
         <div class="center-msg" id="centerMsg"><div><b>أهلًا في Hadi TV</b><br>أضف اشتراكك من ⚙︎ الإعدادات، بعدها اختر قناة.</div></div>
         <div class="ov" id="ov">
           <span class="live" id="liveBadge" title="ارجع للمباشر (L)">مباشر</span>
@@ -46,6 +47,7 @@
             <div class="now" data-now>—</div>
             <span data-break></span>
             <div class="spacer"></div>
+            <span class="pill" data-info style="opacity:.7"></span>
             <span class="pill" data-syncpill hidden><span class="dot" data-syncdot></span><span data-synctext></span></span>
           </div>
           <div class="tv-bottom">
@@ -54,6 +56,8 @@
               <div class="stepper"><button data-step="comm:-25">−</button><span>المعلق<b data-commval>100%</b></span><button data-step="comm:25">+</button></div>
               <button data-act="pickComm">🎙 <span data-commname>المعلق: نفس القناة</span></button>
               <button data-act="cycleMode">🔊 <span data-modename>ستيريو</span></button>
+              <button data-act="cycleFx">✨ الصورة: <span data-fxname>عادية</span></button>
+              <button data-act="findBetter">🔎 بث أوضح</button>
             </div>
             <div class="tv-row">
               <button data-act="replay">⟲ إعادة</button>
@@ -107,6 +111,11 @@
         <div class="box">
           <label class="switch"><input type="checkbox" id="breakMode" checked> صوت أخف بين الشوطين</label>
         </div>
+        <div class="box" id="fxModes">
+          <span class="pill">✨ الصورة:</span>
+          <button class="sm" data-fx="0">عادية</button><button class="sm" data-fx="1">حدة خفيفة</button><button class="sm" data-fx="2">حدة قوية</button>
+        </div>
+        <div class="box"><button class="sm" data-act="findBetter">🔎 دوّر بث أوضح لنفس المباراة</button></div>
         <div class="box" id="trackBox" hidden><select id="audioTrack"></select></div>
       </div>
     </section>
@@ -129,7 +138,7 @@
 </div>
 
 <!-- مشغل مخفي لصوت المعلق من قناة ثانية -->
-<video id="vB" playsinline style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;bottom:0;left:0"></video>
+<video id="vB" playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;bottom:0;left:0"></video>
 
 <!-- =================== الإعدادات =================== -->
 <div class="modal" id="mSettings" hidden>
@@ -146,11 +155,11 @@
         <button data-t="file">ملف</button>
       </div>
       <div class="pane" data-t="xtream">
-        <input id="xsServer" placeholder="السيرفر   مثال: http://example.com:8080" dir="ltr">
-        <input id="xsUser" placeholder="اسم المستخدم" dir="ltr">
-        <input id="xsPass" type="password" placeholder="كلمة المرور" dir="ltr">
+        <input id="xsServer" placeholder="السيرفر   مثال: http://example.com:8080" dir="ltr" inputmode="url" enterkeyhint="next" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+        <input id="xsUser" placeholder="اسم المستخدم" dir="ltr" enterkeyhint="next" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+        <input id="xsPass" type="password" placeholder="كلمة المرور" dir="ltr" enterkeyhint="go" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
       </div>
-      <div class="pane" data-t="m3u" hidden><input id="m3uUrl" placeholder="http://…/playlist.m3u" dir="ltr"></div>
+      <div class="pane" data-t="m3u" hidden><input id="m3uUrl" placeholder="http://…/playlist.m3u" dir="ltr" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></div>
       <div class="pane" data-t="file" hidden><input type="file" id="m3uFile" accept=".m3u,.m3u8,.txt"></div>
       <div class="actions"><button class="primary" id="saveSrc">حفظ وتحميل</button><button class="ghost" data-close>إغلاق</button></div>
       <p class="msg" id="srcMsg"></p>
@@ -178,10 +187,29 @@
     <button class="ch" id="pickSame" data-same>↩︎ نفس القناة (المعلق الأصلي)</button>
     <div class="plist" id="pickList"></div>
     <div class="pane" id="radioRow" style="margin-top:10px;flex-direction:row">
-      <input id="radioUrl" placeholder="أو رابط إذاعة (راديو) للمعلق" dir="ltr">
+      <input id="radioUrl" placeholder="أو رابط إذاعة (راديو) للمعلق" dir="ltr" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
       <button class="ghost" id="radioGo">تشغيل</button>
     </div>
     <div class="actions"><button class="ghost" data-close>إغلاق</button></div>
+  </div>
+</div>
+
+<!-- =================== بث أوضح =================== -->
+<div class="modal" id="mFind" hidden>
+  <div class="card">
+    <h3>🔎 بث أوضح لنفس المباراة</h3>
+    <p id="findStatus" style="line-height:1.7;margin:0;color:var(--muted)"></p>
+    <div class="plist" id="findList" style="min-height:80px"></div>
+    <div class="actions"><button class="ghost" id="findStop">إيقاف / إغلاق</button></div>
+  </div>
+</div>
+
+<!-- =================== سؤال (موافقة) =================== -->
+<div class="modal" id="mAsk" hidden>
+  <div class="card">
+    <h3 id="askTitle"></h3>
+    <p id="askText" style="line-height:1.7;margin:0"></p>
+    <div class="actions"><button class="primary" id="askYes">نعم</button><button class="ghost" id="askNo">لا</button></div>
   </div>
 </div>
 

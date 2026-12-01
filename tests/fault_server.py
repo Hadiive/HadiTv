@@ -69,7 +69,7 @@ class H(BaseHTTPRequestHandler):
         p = u.path
         if p == "/stats":
             return self.out(200, repr(stats).encode())
-        if p.startswith("/xtream/"):
+        if p.startswith("/xtream/") or p.startswith("/xtream2/"):
             return self.xtream(u)
         m = re.match(r"^/live/([^/]+)/([^/]+)/([^/]+)/(index\.m3u8|(\d+)\.ts)$", p)
         if m:
@@ -178,6 +178,13 @@ class H(BaseHTTPRequestHandler):
                 arr = [{"stream_id": k, "name": f"XT {v}", "stream_icon": "", "category_id": "2" if v.startswith("T") else "1"} for k, v in XT_CH.items()]
                 return self.out(200, json.dumps(arr).encode(), "application/json")
             return self.out(200, b'{"user_info":{"auth":1,"status":"Active"},"server_info":{}}', "application/json")
+        if p in ("/xtream/get.php", "/xtream2/get.php"):
+            if q.get("username", [""])[0] not in ("u", "u2") or q.get("password", [""])[0] != "p":
+                return self.out(401, b"bad")
+            base = "http://127.0.0.1:%d/xtream" % PORT
+            lines = ["#EXTM3U"] + [f'#EXTINF:-1 tvg-name="XT {v}" group-title="M3U",XT {v}\n{base}/live/u/p/{k}.m3u8' for k, v in XT_CH.items()]
+            lines.append(f'#EXTINF:-1 group-title="VOD",Some Movie\n{base}/movie/u/p/99.mp4')
+            return self.out(200, "\n".join(lines).encode(), "audio/x-mpegurl")
         m = re.match(r"^/xtream/live/(u|u2)/p/(\d+)\.(m3u8|ts)$", p)
         if m:
             user, sid, ext = m.groups()

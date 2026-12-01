@@ -180,3 +180,7 @@ body.tv .modal .ch{padding:14px}
   .side{height:45vh;border-left:0;border-top:1px solid var(--line);order:2}
   .bar{grid-template-columns:1fr 1fr}
 }
+
+/* تحسين الصورة */
+#fx{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;background:#000}
+body.fxon #fx{display:block}

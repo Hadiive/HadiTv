@@ -275,6 +275,7 @@ public class LocalServer {
     }
 
     private static final Pattern BW = Pattern.compile("BANDWIDTH=(\\d+)");
+    private static final Pattern FR = Pattern.compile("FRAME-RATE=([\\d.]+)");
     private static final Pattern KEY = Pattern.compile("#EXT-X-KEY:(?![^\\n]*METHOD=NONE)");
     private static final Pattern ALT_AUDIO = Pattern.compile("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*URI=");
 
@@ -288,7 +289,11 @@ public class LocalServer {
             String best = null; long bw = -1, cur = 0; boolean nxt = false;
             for (String line : text.split("\r?\n")) {
                 String s = line.trim();
-                if (s.startsWith("#EXT-X-STREAM-INF")) { Matcher m = BW.matcher(s); cur = m.find() ? Long.parseLong(m.group(1)) : 0; nxt = true; }
+                if (s.startsWith("#EXT-X-STREAM-INF")) {
+                    Matcher m = BW.matcher(s); cur = m.find() ? Long.parseLong(m.group(1)) : 0; nxt = true;
+                    Matcher f = FR.matcher(s);
+                    if (f.find() && Double.parseDouble(f.group(1)) >= 48) cur = (long) (cur * 1.4);   // نفضّل 50/60 فريم
+                }
                 else if (nxt && !s.isEmpty() && !s.startsWith("#")) { if (cur > bw) { best = resolve(fin, s); bw = cur; } nxt = false; }
             }
             if (best == null) { send(out, 502, "text/plain", "no variant".getBytes(), null); return; }

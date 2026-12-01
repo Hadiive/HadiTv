@@ -142,7 +142,9 @@ class Handler(BaseHTTPRequestHandler):
                 s = line.strip()
                 if s.startswith("#EXT-X-STREAM-INF"):
                     m = re.search(r"BANDWIDTH=(\d+)", s)
-                    cur_bw, nxt = (int(m.group(1)) if m else 0), True
+                    fr = re.search(r"FRAME-RATE=([\d.]+)", s)
+                    # نفضّل 50/60 فريم (حركة أنعم وقت المباريات)
+                    cur_bw, nxt = (int(m.group(1)) if m else 0) * (1.4 if fr and float(fr.group(1)) >= 48 else 1), True
                 elif nxt and s and not s.startswith("#"):
                     if cur_bw > bw:
                         best, bw = urllib.parse.urljoin(final, s), cur_bw

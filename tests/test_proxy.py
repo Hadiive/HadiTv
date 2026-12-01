@@ -50,6 +50,10 @@ class Up(http.server.BaseHTTPRequestHandler):
         elif p.startswith("/master"):
             body = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/index.m3u8\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio/ar.m3u8\"\n"
             self.send_response(200); self.send_header("Content-Type", "application/x-mpegURL"); self.end_headers(); self.wfile.write(body); return
+        elif p.startswith("/frmaster"):         # 1080p30 مقابل 720p50
+            body = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,FRAME-RATE=30\n" + FS + "/live/frtest/ok/S/index.m3u8\n"
+                    "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1280x720,FRAME-RATE=50\n" + FS + "/live/frtest/ok/C/index.m3u8\n").encode()
+            self.send_response(200); self.send_header("Content-Type", "application/vnd.apple.mpegurl"); self.end_headers(); self.wfile.write(body); return
         elif p.startswith("/chanlist"):
             body = '#EXTM3U\n#EXTINF:-1 group-title="A",Ch, One\nhttp://x/1.ts\n'.encode()
             self.send_response(200); self.send_header("Content-Type", "audio/x-mpegurl"); self.end_headers(); self.wfile.write(body); return
@@ -190,6 +194,16 @@ class ProxyTests(unittest.TestCase):
         [t.start() for t in ths]
         [t.join() for t in ths]
         self.assertEqual(res.count(200), len(segs))
+
+    def test_restream_prefers_50fps(self):
+        r = urllib.request.urlopen(f"{APP}/ts?u=" + urllib.parse.quote("http://127.0.0.1:9200/frmaster", safe=""), timeout=40)
+        head = r.read(4096)
+        r.close()
+        def matches(ch):
+            d = f"/tmp/media/{ch}"
+            return any(open(os.path.join(d, f), "rb").read(4096) == head for f in os.listdir(d) if f.endswith(".ts"))
+        self.assertTrue(matches("C"), "لازم يختار نسخة 50 فريم")
+        self.assertFalse(matches("S"))
 
     def test_rewrite_function_edge_cases(self):
         out = hadi_tv.rewrite_hls("#EXTM3U\r\n\r\n#EXTINF:2,\r\na.ts\r\n", "http://h/x/y.m3u8")

@@ -5,6 +5,7 @@ const fs = require("fs");
 
 const APP = process.env.APP || "http://localhost:8765/";
 const FS = "http://127.0.0.1:9100";
+const FS_X = FS + "/xtream";
 const SHOTS = process.env.SHOTS || "/tmp/shots";
 fs.mkdirSync(SHOTS, { recursive: true });
 const FILTER = process.argv[2] ? new RegExp(process.argv[2]) : null;
@@ -55,6 +56,15 @@ async function waitPlaying(page, ms = 20000) {
   return false;
 }
 
+// يوافق على نقل الرابط الاحتياطي لما يطلع السؤال
+async function acceptBackups(p, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await p.evaluate(() => !document.querySelector("#mAsk").hidden)) { await p.click("#askYes"); return true; }
+    await sleep(500);
+  }
+  return false;
+}
 const T = [];
 const test = (name, fn, opts = {}) => T.push({ name, fn, long: !!opts.long });
 
@@ -86,6 +96,7 @@ test("انقطاع السيرفر 8 ثواني (outage) ويرجع لحاله", 
 test("البث يعلق نهائيًا → ينتقل للرابط الاحتياطي", async (A) => {
   const s = uid(), p = await open({ list: [["beIN Sports 1 HD", live(s, "stall", "S")], ["Other", live(s, "ok", "C")], ["beIN Sports 1 FHD", live(s, "ok", "S")]] });
   await play(p, 0); A(await waitPlaying(p), "بدأ");
+  A(await acceptBackups(p, 70000), "سألني قبل ما ينقل للاحتياطي");
   let switched = false, t0 = Date.now();
   while (Date.now() - t0 < 75000) { const st = await state(p); if (st.now === "beIN Sports 1 FHD") { switched = true; break; } await sleep(1000); }
   A(switched, `انتقل للرابط الاحتياطي (بعد ${((Date.now() - t0) / 1000).toFixed(0)}ث)`);
@@ -95,9 +106,73 @@ test("البث يعلق نهائيًا → ينتقل للرابط الاحتي�
   A(!w.names.includes("Other"), "ما راح لقناة غلط");
   await p.close2();
 }, { long: true });
+test("الاحتياطي يختار نفس الجودة ويتجنب 4K", async (A) => {
+  const s = uid(), p = await open({ list: [["beIN Sports 1 FHD", live(s, "stall", "S")], ["beIN Sports 1 4K", live(s, "ok", "C")], ["beIN Sports 1 HD", live(s, "ok", "S")]] });
+  await play(p, 0); A(await waitPlaying(p), "بدأ");
+  const q = await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 80000) { const v = await p.evaluate(() => document.querySelector("#mAsk").hidden ? "" : document.querySelector("#askText").textContent); if (v) return v; await sleep(500); } return ""; })();
+  A(q.includes("beIN Sports 1 HD"), "السؤال فيه اسم الرابط: " + q);
+  await p.click("#askYes");
+  let now = ""; const t0 = Date.now();
+  while (Date.now() - t0 < 90000) { now = (await state(p)).now; if (now !== "beIN Sports 1 FHD") break; await sleep(1000); }
+  A(now === "beIN Sports 1 HD", "انتقل لـ HD مو 4K: " + now);
+  await p.close2();
+}, { long: true });
+test("قناة H.265 بدون صورة → يجرب طريقة تشغيل ثانية ويحفظها", async (A) => {
+  const p = await open({ list: [["HEVC Ch", vod("H")]] });
+  await play(p, 0);
+  let lvl = 0; const t0 = Date.now();
+  while (Date.now() - t0 < 60000 && lvl < 1) { await sleep(1000); lvl = await p.evaluate(() => WD.engine); }
+  A(lvl >= 1, "انتقل لطريقة تشغيل ثانية (المستوى " + lvl + ")");
+  A(await p.evaluate(() => Object.values(JSON.parse(localStorage.getItem("hadi.eng") || "{}"))[0] >= 1), "انحفظت للقناة");
+  A(!p.errors.length, "بدون أخطاء JS: " + p.errors.join(" | "));
+  await p.close2();
+});
+test("رفض الاحتياطي → يبقى على نفس القناة ويكمل يحاول", async (A) => {
+  const s = uid(), p = await open({ list: [["SSC 2 HD", live(s, "dead", "S")], ["SSC 2 FHD", live(s, "ok", "S")]] });
+  await play(p, 0);
+  let asked = false; for (let i = 0; i < 40 && !asked; i++) { await sleep(500); asked = await p.evaluate(() => !document.querySelector("#mAsk").hidden); }
+  A(asked, "سألني");
+  await p.click("#askNo"); await sleep(8000);
+  A((await state(p)).now === "SSC 2 HD", "بقى على نفس القناة");
+  A(await p.evaluate(() => document.querySelector("#mAsk").hidden), "ما رجع يسأل عن نفس الرابط");
+  await p.close2();
+});
+test("تحسين الصورة (حدة) يرسم الفيديو فعليًا", async (A) => {
+  const p = await open({ list: [["Main", vod("S720")]] });
+  await play(p, 0); A(await waitPlaying(p), "بدأ"); await sleep(1500);
+  await p.click("#advToggle"); await p.click("#fxModes button[data-fx='2']"); await sleep(1000);
+  const r = await p.evaluate(() => {
+    const ok = fxDraw(); const gl = FX.gl, cv = document.querySelector("#fx");
+    const px = new Uint8Array(4); gl.readPixels(cv.width >> 1, cv.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return { ok, on: document.body.classList.contains("fxon"), w: cv.width, h: cv.height, px: [...px], vis: getComputedStyle(cv).display };
+  });
+  A(r.ok && r.on && r.vis === "block", "الطبقة شغالة");
+  A(r.px[1] > 20, "الصورة مرسومة (لون أخضر من الفيديو): " + r.px.join(","));
+  A(r.w >= 900, "الرسم بدقة الشاشة (تكبير): " + r.w + "×" + r.h);
+  await p.reload(); await sleep(800);
+  A(await p.evaluate(() => FX.level === 2), "الإعداد انحفظ");
+  A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
+test("دوّر بث أوضح: يلقى نفس المباراة بجودة أعلى ويتجاهل مباراة ثانية", async (A) => {
+  const s = uid(), p = await open({ list: [["beIN Sports 2", live(s, "ok", "S")], ["Movistar LaLiga", live(s, "ok", "C")], ["Cartoon Net", live(s, "ok", "T"), "Kids"], ["Sky Sports Main Event", live(s, "ok", "S720"), "UK"]] });
+  await play(p, 0); A(await waitPlaying(p), "بدأ"); await sleep(1500);
+  await p.evaluate(() => findBetter());
+  let st = ""; const t0 = Date.now();
+  while (Date.now() - t0 < 110000) { await sleep(2000); st = await p.textContent("#findStatus"); if (!(await p.evaluate(() => FIND.busy))) break; }
+  const list = await p.$$eval("#findList .ch .nm", e => e.map(x => x.textContent));
+  A(list.some(x => x.includes("Sky Sports") && x.includes("720p")), "لقى Sky Sports بـ 720p: " + list.join(" | "));
+  A(!list.some(x => x.includes("Movistar")), "ما خلط مع المباراة الثانية");
+  A(!list.some(x => x.includes("Cartoon")), "ما فحص قنوات غير رياضية");
+  A(st.includes("أوضح"), "الحالة: " + st);
+  await p.click("#findList .ch"); await sleep(1500);
+  A((await state(p)).now === "Sky Sports Main Event", "انتقل للبث الأوضح");
+  await p.close2();
+}, { long: true });
 test("رابط ميت → احتياطي فورًا", async (A) => {
   const s = uid(), p = await open({ list: [["SSC 1 HD", live(s, "dead", "S")], ["SSC 1 HD Backup", live(s, "ok", "S")]] });
   await play(p, 0);
+  A(await acceptBackups(p, 20000), "سألني بالاسم");
   let ok = false; for (let i = 0; i < 25 && !ok; i++) { await sleep(1000); ok = (await state(p)).now === "SSC 1 HD Backup"; }
   A(ok, "انتقل للاحتياطي");
   A(await waitPlaying(p), "اشتغل");
@@ -124,7 +199,8 @@ test("بث TS مستمر (mpegts) — طبيعي", async (A) => {
 test("بث TS يعلق → احتياطي", async (A) => {
   const s = uid(), p = await open({ list: [["Alkass 1 HD", ts(s, "stall", "S")], ["Alkass 1 FHD", ts(s, "ok", "S")]] });
   await play(p, 0); A(await waitPlaying(p, 25000), "بدأ");
-  let ok = false, t0 = Date.now(); while (Date.now() - t0 < 80000 && !ok) { await sleep(1000); ok = (await state(p)).now === "Alkass 1 FHD"; }
+  A(await acceptBackups(p, 80000), "سألني");
+  let ok = false, t0 = Date.now(); while (Date.now() - t0 < 30000 && !ok) { await sleep(1000); ok = (await state(p)).now === "Alkass 1 FHD"; }
   A(ok, "انتقل للاحتياطي");
   A(await waitPlaying(p, 25000), "اشتغل");
   await p.close2();
@@ -154,6 +230,27 @@ test("Xtream: دخول + فئات + تشغيل", async (A) => {
   A(names.length === 5, "5 قنوات: " + names.join(", "));
   A(names.includes("XT S|Sports") && names.includes("XT T|Tones"), "الفئات صحيحة");
   await p.click("#channels .ch"); A(await waitPlaying(p), "اشتغلت");
+  await p.close2();
+});
+test("Xtream: لصق رابط get.php كامل في خانة السيرفر", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream/get.php?username=u&password=p&type=m3u_plus&output=ts", user: "", pass: "" } } });
+  await sleep(2500);
+  A(await p.evaluate(() => channels.length) === 5, "القنوات تحملت: " + await p.textContent("#channels"));
+  await p.close2();
+});
+test("Xtream: الـ API مقفل → يجيب القنوات من get.php", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream2", user: "u", pass: "p" } } });
+  await sleep(3000);
+  const n = await p.evaluate(() => channels.map(c => c.name));
+  A(n.length === 5 && !n.includes("Some Movie"), "5 قنوات مباشرة بدون أفلام: " + n.join(","));
+  await play(p, 0); A(await waitPlaying(p), "تشتغل");
+  await p.close2();
+});
+test("Xtream: سيرفر غلط → رسالة واضحة", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/nothing-here", user: "u", pass: "p" } } });
+  await sleep(4000);
+  const t = await p.textContent("#channels");
+  A(t.includes("404") && t.includes("رابط السيرفر غلط"), "الرسالة: " + t.trim());
   await p.close2();
 });
 test("Xtream بدون HLS → يجرب .ts تلقائي", async (A) => {
@@ -258,6 +355,21 @@ test("فصل الصوت: خفض المعلق والجمهور يشتغل فعل�
   const loud = await spectrum(p);
   A(db(loud.side) - db(base.side) >= 6, `رفع الجمهور زاد ${(db(loud.side) - db(base.side)).toFixed(1)} dB`);
   A(loud.all < 1.0, "ما فيه تشويه/clipping");
+  await p.close2();
+});
+test("المعلق صفر = صفر فعلًا (حتى لو المعلق مايل لجهة)", async (A) => {
+  const p = await open({ list: [["Panned", vod("P")]] });
+  await play(p, 0); await waitPlaying(p); await sleep(6000);
+  A(await p.evaluate(() => !!G.useSep), "الفصل المتقدم شغال");
+  const base = await spectrum(p);
+  await p.evaluate(() => { document.querySelector("#comm").value = 0; applyMix(); }); await sleep(1500);
+  const off = await spectrum(p);
+  A(base.f1000 - off.f1000 >= 35, `المعلق نزل ${(base.f1000 - off.f1000).toFixed(1)} dB (المطلوب ≥ 35 — يعني ما يتسمع)`);
+  A(db(off.all) > db(base.all) - 8, "صوت الجمهور باقي");
+  await p.evaluate(() => { document.querySelector("#comm").value = 100; applyMix(); }); await sleep(1500);
+  const back = await spectrum(p);
+  A(back.f1000 >= base.f1000 - 3, `رجّعته 100% ورجع المعلق (${base.f1000.toFixed(1)} → ${back.f1000.toFixed(1)} dB)`);
+  A(!p.errors.length, "بدون أخطاء");
   await p.close2();
 });
 test("تبديل المعلق: صوت معلق القناة الثانية بدل الأول", async (A) => {
@@ -443,6 +555,25 @@ test("واجهة التلفزيون بالريموت فقط (بدون ماوس)"
   await key("Escape"); A(await p.evaluate(() => document.querySelector("#mSettings").hidden), "رجوع يسكر الإعدادات");
   A(await p.evaluate(() => hadiBack() === false), "زر الرجوع بالرئيسية يطلع من التطبيق");
   A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
+  await p.close2();
+});
+test("التلفزيون: تعبئة بيانات Xtream بالريموت خانة خانة", async (A) => {
+  const p = await open({ viewport: { width: 1920, height: 1080 }, query: "?tv=1" });
+  const key = async (k) => { await p.keyboard.press(k); await sleep(200); };
+  const id = () => p.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim().slice(0, 20));
+  A(await p.evaluate(() => !document.querySelector("#mSettings").hidden), "الإعدادات انفتحت تلقائي أول مرة");
+  await p.evaluate(() => document.querySelector("#xsServer").focus());
+  await p.keyboard.type(FS_X); await key("ArrowDown");
+  A(await id() === "xsUser", "سهم تحت ← اسم المستخدم (مو زر الحفظ): " + await id());
+  await p.keyboard.type("u"); await key("Enter");
+  A(await id() === "xsPass", "OK ← كلمة المرور: " + await id());
+  await key("ArrowUp"); A(await id() === "xsUser", "سهم فوق يرجع");
+  await key("ArrowDown"); await p.keyboard.type("p");
+  const attrs = await p.evaluate(() => ["xsServer", "xsUser", "xsPass"].map(i => document.getElementById(i).getAttribute("autocapitalize")));
+  A(attrs.every(a => a === "off"), "الكيبورد ما يكبّر أول حرف");
+  await key("Enter"); await sleep(2500);
+  A(await p.evaluate(() => document.querySelector("#mSettings").hidden), "OK في كلمة المرور = حفظ");
+  A(await p.evaluate(() => channels.length) === 5, "القنوات تحملت: " + await p.evaluate(() => channels.length));
   await p.close2();
 });
 test("التعرف التلقائي على التلفزيون (User-Agent)", async (A) => {

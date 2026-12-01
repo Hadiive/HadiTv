@@ -99,19 +99,42 @@ const getJSON = async u => { const t = await (await fetchRetry(u)).text(); try {
 const getText = async u => (await fetchRetry(u)).text();
 const normServer = s => { s = (s || "").trim().replace(/\/+$/, ""); if (s && !/^https?:\/\//i.test(s)) s = "http://" + s; return s; };
 
-async function loadXtream({ server, user, pass }) {
-  server = normServer(server);
-  const base = `${server}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}`;
-  const info = await getJSON(base);
-  if (!info || !info.user_info) throw new Error("ما قدرت أتصل بالسيرفر — تأكد من الرابط");
-  if (+info.user_info.auth === 0) throw new Error("اسم المستخدم أو كلمة المرور غلط");
-  if (info.user_info.status && !/active/i.test(info.user_info.status)) throw new Error("الاشتراك منتهي أو موقوف (" + info.user_info.status + ")");
-  const [cats, streams] = await Promise.all([getJSON(base + "&action=get_live_categories"), getJSON(base + "&action=get_live_streams")]);
-  const cm = {}; (Array.isArray(cats) ? cats : []).forEach(c => cm[c.category_id] = c.category_name);
-  return (Array.isArray(streams) ? streams : []).filter(s => s && s.stream_id != null).map(s => ({
-    name: String(s.name || "قناة").trim(), logo: s.stream_icon || "", group: cm[s.category_id] || "أخرى",
-    url: `${server}/live/${encodeURIComponent(user)}/${encodeURIComponent(pass)}/${s.stream_id}.m3u8`
-  }));
+// يقبل السيرفر بأي شكل: رابط عادي، أو رابط get.php / player_api.php كامل فيه اليوزر والباس
+function parseXtream(server, user, pass) {
+  let u;
+  try { u = new URL(normServer(server)); } catch (e) { throw new Error("رابط السيرفر مو صحيح"); }
+  if (u.searchParams.get("username")) user = u.searchParams.get("username");
+  if (u.searchParams.get("password")) pass = u.searchParams.get("password");
+  const path = u.pathname.replace(/\/(get|player_api|xmltv|panel_api)\.php.*$/i, "").replace(/\/live\/.*$/i, "").replace(/\/+$/, "");
+  return { server: u.origin + path, user: (user || "").trim(), pass: (pass || "").trim() };
+}
+let XT = null;   // بيانات Xtream (لجدول البرامج)
+async function loadXtream(src) {
+  const { server, user, pass } = parseXtream(src.server, src.user, src.pass);
+  if (!user || !pass) throw new Error("اكتب اسم المستخدم وكلمة المرور");
+  const q = `username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}`;
+  const base = `${server}/player_api.php?${q}`;
+  XT = { base };
+  let info = null, apiErr = null;
+  try { info = await getJSON(base); } catch (e) { apiErr = e; }
+  if (info && info.user_info) {
+    if (+info.user_info.auth === 0) throw new Error("اسم المستخدم أو كلمة المرور غلط");
+    if (info.user_info.status && !/active/i.test(info.user_info.status)) throw new Error("الاشتراك منتهي أو موقوف (" + info.user_info.status + ")");
+    const [cats, streams] = await Promise.all([getJSON(base + "&action=get_live_categories"), getJSON(base + "&action=get_live_streams")]);
+    const cm = {}; (Array.isArray(cats) ? cats : []).forEach(c => cm[c.category_id] = c.category_name);
+    const list = (Array.isArray(streams) ? streams : []).filter(s => s && s.stream_id != null).map(s => ({
+      name: String(s.name || "قناة").trim(), logo: s.stream_icon || "", group: cm[s.category_id] || "أخرى", sid: s.stream_id,
+      url: `${server}/live/${encodeURIComponent(user)}/${encodeURIComponent(pass)}/${s.stream_id}.m3u8`
+    }));
+    if (list.length) return list;
+  }
+  // بعض السيرفرات تقفل الـ API: نجرب قائمة M3U من نفس الحساب
+  try {
+    const list = parseM3U(await getText(`${server}/get.php?${q}&type=m3u_plus&output=m3u8`));
+    if (list.length) return list.filter(c => !/\/(movie|series)\//i.test(c.url));
+  } catch (e) { /* نكمل للرسالة تحت */ }
+  if (apiErr && /404/.test(apiErr.message)) throw new Error("رابط السيرفر غلط (404) — اكتب الرابط بس، مثل http://example.com:8080");
+  throw apiErr || new Error("ما قدرت أتصل بالسيرفر — تأكد من الرابط");
 }
 
 async function loadSource() {
@@ -292,7 +315,7 @@ function setNow(name) { setAll("[data-now]", e => e.textContent = name); documen
 
 function playMain(c, keepRecovery) {
   initAudio();
-  if (!keepRecovery) { WD.tries = 0; WD.tried = new Set(); WD.everPlayed = false; clearHighlights(); BR.reset(); $("#trackBox").hidden = true; }
+  if (!keepRecovery) { WD.tries = 0; WD.tried = new Set(); WD.declined = new Set(); WD.backupFrom = null; cancelAsk(); WD.everPlayed = false; clearHighlights(); BR.reset(); $("#trackBox").hidden = true; }
   clearTimeout(WD.retryT); WD.gaveUp = false;
   WD.started = false; WD.startAt = Date.now(); WD.stuck = 0; WD.good = 0; WD.last = 0; WD.tried.add(c.url);
   cur = c; LS.set("last", c.url);
@@ -300,16 +323,42 @@ function playMain(c, keepRecovery) {
   setNow(c.name);
   centerMsg('<div class="spin"></div>');
   if (isTV() && !document.body.classList.contains("watching")) { document.body.classList.add("watching"); showOv(); }
-  playOn("A", vA, c.url, { onFail: () => { if (cur === c) recoverMain("fail"); } });
+  if (!keepRecovery) WD.engine = (LS.get("eng", {})[c.url] || 0);
+  WD.picChecked = false;
+  playOn("A", vA, c.url, { ...engineOpts(WD.engine), onFail: () => { if (cur === c) recoverMain("fail"); } });
   renderChannels(); resetSync();
+}
+// طرق التشغيل بالترتيب: 0 بث موحد من السيرفر (mpegts) ← 1 hls.js ← 2 مشغل الجهاز المدمج
+const ENGINE_NAMES = ["البث الموحد", "HLS", "مشغل الجهاز"];
+function engineOpts(level) { return level >= 2 ? { native: true } : level === 1 ? { direct: true } : {}; }
+function engineName() {
+  const e = engines.A;
+  if (!e) return ENGINE_NAMES[2];
+  return e.unload ? "mpegts" : "hls.js";
+}
+// الصوت شغال بس ما فيه صورة (مثلًا ترميز H.265): نجرب الطريقة اللي بعدها ونحفظها للقناة
+function tryNextEngine(why) {
+  if (!cur) return false;
+  if (why === "nopic" && WD.backupFrom && WD.backupFrom !== cur) {      // الاحتياطي بدون صورة → نرجع للأصلي
+    const back = WD.backupFrom; WD.backupFrom = null; toast("الرابط الاحتياطي بدون صورة — رجعنا للأصلي");
+    WD.tried.add(cur.url); playMain(back, true); return true;
+  }
+  if (WD.engine >= 2) return false;
+  WD.engine++;
+  const m = LS.get("eng", {}); m[cur.url] = WD.engine; LS.set("eng", m);
+  toast(why === "nopic" ? "ما فيه صورة — نجرب طريقة تشغيل ثانية…" : "نجرب طريقة تشغيل ثانية…");
+  playMain(cur, true);
+  return true;
 }
 // لما القناة تعلق أو تفشل: رابط احتياطي، وإلا نعيد المحاولة بدون ما نوقف
 function recoverMain(why) {
   if (!cur) return;
   WD.tries++;
-  const bk = backupFor(cur);
-  if (bk && !WD.tried.has(bk.url)) { toast("انتقلنا لرابط احتياطي لنفس القناة"); return playMain(bk, true); }
-  if (!WD.everPlayed && WD.tries >= 3) {
+  // إذا القناة كانت شغالة وعلّقت: أول مرة نعيد الاتصال بنفس الرابط، وبعدها نعرض الاحتياطي عليك
+  const bk = (why === "stall" && WD.tries < 2) ? null : backupFor(cur);
+  if (bk && !WD.asking) offerBackup(bk);
+  if (!WD.everPlayed && WD.tries >= 2 && WD.engine < 2 && !bk && !WD.asking) { WD.tries = 0; tryNextEngine("fail"); return; }
+  if (!WD.everPlayed && WD.tries >= 3 && !WD.asking) {
     WD.gaveUp = true;
     centerMsg("<div><b>القناة ما اشتغلت</b><br>جرّب قناة ثانية أو تأكد من الاشتراك</div>");
     return;
@@ -318,6 +367,16 @@ function recoverMain(why) {
   centerMsg('<div><div class="spin" style="margin:auto"></div><br>نعيد الاتصال…</div>');
   clearTimeout(WD.retryT);
   WD.retryT = setTimeout(() => { if (cur === target) { WD.tried = new Set(); playMain(target, true); } }, delay);
+}
+// نسألك قبل ما ننقلك للاحتياطي، وبنفس الوقت نكمل نحاول بالرابط الحالي
+function offerBackup(bk) {
+  WD.asking = true; const from = cur;
+  ask("القناة علّقت", `أنقلك للرابط الاحتياطي «${bk.name}»؟`, "انتقل", "لا، خلني هنا").then(ok => {
+    WD.asking = false;
+    if (ok === null || cur !== from) return;
+    if (ok) { WD.backupFrom = WD.backupFrom || from; WD.tried.add(from.url); playMain(bk, true); }
+    else { WD.declined.add(bk.url); toast("تمام — نكمل نحاول بنفس الرابط"); }
+  });
 }
 vA.addEventListener("playing", () => { centerMsg(""); if (!(Date.now() < SY.quiet)) resetSync(); });
 vA.addEventListener("waiting", () => { if (!SY.busy && vA.currentTime < 1) centerMsg('<div class="spin"></div>'); });
@@ -337,7 +396,7 @@ function initAudio() {
     const mid = gain(1), side = gain(1), lm = gain(0.5), rm = gain(0.5), ls = gain(0.5), rs = gain(-0.5);
     sp.connect(lm, 0); sp.connect(rm, 1); sp.connect(ls, 0); sp.connect(rs, 1);
     lm.connect(mid); rm.connect(mid); ls.connect(side); rs.connect(side);
-    return { mid, side };
+    return { mid, side, up };
   }
   G.delayB = ctx.createDelay(120);            // تأخير صوت المعلق (بدل ما نوقف الفيديو)
   const A = branch(vA), B = branch(vB, G.delayB);
@@ -348,6 +407,8 @@ function initAudio() {
   G.midA.connect(L); G.midA.connect(R); G.midB.connect(L); G.midB.connect(R);
   G.sideA.connect(L); G.sideA.connect(inv); inv.connect(R);
   const mer = ctx.createChannelMerger(2); L.connect(mer, 0, 0); R.connect(mer, 0, 1);
+  G.msOut = gain(1); mer.connect(G.msOut);
+  G.mixBus = gain(1); G.msOut.connect(G.mixBus);
 
   G.bass = ctx.createBiquadFilter(); G.bass.type = "lowshelf"; G.bass.frequency.value = 110;
   G.treb = ctx.createBiquadFilter(); G.treb.type = "highshelf"; G.treb.frequency.value = 6500;
@@ -357,7 +418,7 @@ function initAudio() {
   G.breakG = gain(1);
   const lim = ctx.createDynamicsCompressor();
   lim.threshold.value = -4; lim.knee.value = 2; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.2;
-  mer.connect(G.bass); G.bass.connect(G.treb); G.treb.connect(G.comp); G.comp.connect(G.makeup);
+  G.mixBus.connect(G.bass); G.bass.connect(G.treb); G.treb.connect(G.comp); G.comp.connect(G.makeup);
   G.makeup.connect(G.dry); G.makeup.connect(G.verb); G.verb.connect(G.wet);
   G.dry.connect(G.breakG); G.wet.connect(G.breakG); G.breakG.connect(lim); lim.connect(ctx.destination);
 
@@ -368,6 +429,7 @@ function initAudio() {
   SY.dec = Math.max(1, Math.round(ctx.sampleRate / 4000)); SY.rate = ctx.sampleRate / SY.dec;
   SY.len = Math.round(SY.rate * 60); SY.ring = [0, 1, 2, 3].map(() => new Float32Array(SY.len));
   proc.onaudioprocess = onAudio;
+  initSep(A.up, B.up).catch(() => {});      // الفصل الأقوى (لو الجهاز يدعمه)
   setMode(mode);
 }
 function makeImpulse(sec) {
@@ -398,6 +460,109 @@ function setMode(mo) {
 }
 $$("#modes button").forEach(b => b.onclick = () => { setMode(b.dataset.m); toast("الصوت: " + MODES[b.dataset.m].name); });
 
+/* ---------- فصل المعلق عن الجمهور (أقوى من Mid/Side) ----------
+   صوت المعلق "مباشر": نفس الصوت في السماعتين (حتى لو مايل لجهة أو متأخر شوي).
+   صوت الجمهور "محيطي": مختلف بين السماعتين.
+   نقيس التشابه (coherence) لكل تردد كل 10ms، ونفصل المباشر عن المحيطي. */
+const SEP_CODE = `
+class HadiSep extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "hard", defaultValue: 0, minValue: -1, maxValue: 1 }]; }
+  constructor() {
+    super();
+    const N = this.N = 1024, H = this.H = 512, K = N / 2 + 1;
+    this.win = new Float32Array(N);
+    for (let i = 0; i < N; i++) this.win[i] = Math.sqrt(0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+    this.inL = new Float32Array(N); this.inR = new Float32Array(N); this.n = 0;
+    this.ola = [0, 1, 2, 3].map(() => new Float32Array(N));
+    this.q = [0, 1, 2, 3].map(() => new Float32Array(H)); this.qp = 0;
+    this.re = new Float32Array(N); this.im = new Float32Array(N);
+    this.ar = new Float32Array(N); this.ai = new Float32Array(N); this.dr = new Float32Array(N); this.di = new Float32Array(N);
+    this.pll = new Float32Array(K); this.prr = new Float32Array(K); this.plr = new Float32Array(K); this.pli = new Float32Array(K);
+    this.binHz = sampleRate / N;
+  }
+  fft(re, im, inv) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = 2 * Math.PI / len * (inv ? 1 : -1), wr = Math.cos(a), wi = Math.sin(a), h = len >> 1;
+      for (let i = 0; i < n; i += len) { let cr = 1, ci = 0;
+        for (let j = 0; j < h; j++) { const p = i + j, q = p + h, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } }
+    }
+  }
+  frame(hard) {
+    const N = this.N, K = N / 2 + 1, w = this.win, re = this.re, im = this.im;
+    for (let i = 0; i < N; i++) { re[i] = this.inL[i] * w[i]; im[i] = this.inR[i] * w[i]; }
+    this.fft(re, im, false);
+    // hard > 0: نشيل المعلق بقوة — hard < 0: نشيل الجمهور بقوة
+    const a = 0.92, lo = hard >= 0 ? 0.62 - 0.17 * hard : 0.62 - 0.16 * hard, hi = hard >= 0 ? 0.93 - 0.13 * hard : 0.93 - 0.05 * hard;
+    let side = 0, tot = 0;
+    const ar = this.ar, ai = this.ai, dr = this.dr, di = this.di;
+    for (let k = 0; k < K; k++) {
+      const m2 = (N - k) % N, zr = re[k], zi = im[k], yr = re[m2], yi = im[m2];
+      const lr = (zr + yr) / 2, li = (zi - yi) / 2, rr = (zi + yi) / 2, ri = (yr - zr) / 2;
+      const el = lr * lr + li * li, er = rr * rr + ri * ri;
+      side += (lr - rr) * (lr - rr) + (li - ri) * (li - ri); tot += el + er;
+      this.pll[k] = a * this.pll[k] + (1 - a) * el;
+      this.prr[k] = a * this.prr[k] + (1 - a) * er;
+      this.plr[k] = a * this.plr[k] + (1 - a) * (lr * rr + li * ri);
+      this.pli[k] = a * this.pli[k] + (1 - a) * (li * rr - lr * ri);
+      const coh = Math.sqrt(this.plr[k] * this.plr[k] + this.pli[k] * this.pli[k]) / Math.sqrt(this.pll[k] * this.prr[k] + 1e-20);
+      let m = Math.min(1, Math.max(0, (coh - lo) / (hi - lo))); m = m * m * (3 - 2 * m);
+      if (k * this.binHz < 120) m = 0;
+      const g = 1 - m;
+      // محيطي (الجمهور) و مباشر (المعلق) — نحطهم بصيغة L + iR عشان iFFT واحد يطلع القناتين
+      const alr = lr * g, ali = li * g, arr = rr * g, ari = ri * g;
+      const dlr = lr * m, dli = li * m, drr = rr * m, dri = ri * m;
+      ar[k] = alr - ari; ai[k] = ali + arr; dr[k] = dlr - dri; di[k] = dli + drr;
+      if (k > 0 && k < N / 2) { ar[N - k] = alr + ari; ai[N - k] = -ali + arr; dr[N - k] = dlr + dri; di[N - k] = -dli + drr; }
+    }
+    // بث مونو: ما فيه شي نفصله، نخلي الكل "جمهور" عشان ما ينكتم الصوت
+    this.mono = side < tot * 1e-5;
+    this.fft(ar, ai, true); this.fft(dr, di, true);
+    const o = this.ola;
+    for (let i = 0; i < N; i++) {
+      const s = w[i] / N;
+      if (this.mono) { o[0][i] += this.inL[i] * w[i] * w[i]; o[1][i] += this.inR[i] * w[i] * w[i]; }
+      else { o[0][i] += ar[i] * s; o[1][i] += ai[i] * s; o[2][i] += dr[i] * s; o[3][i] += di[i] * s; }
+    }
+    const H = this.H;
+    for (let c = 0; c < 4; c++) { this.q[c].set(o[c].subarray(0, H)); o[c].copyWithin(0, H); o[c].fill(0, N - H); }
+    this.qp = 0;
+    this.inL.copyWithin(0, H); this.inR.copyWithin(0, H);
+  }
+  process(inputs, outputs, params) {
+    const inp = inputs[0], L = inp[0], R = inp[1] || inp[0];
+    const oa = outputs[0], od = outputs[1], n = (oa[0] || []).length || 128;
+    for (let i = 0; i < n; i++) {
+      oa[0][i] = this.q[0][this.qp]; oa[1][i] = this.q[1][this.qp];
+      od[0][i] = this.q[2][this.qp]; od[1][i] = this.q[3][this.qp]; this.qp++;
+      const off = this.N - this.H + this.n;
+      this.inL[off] = L ? L[i] : 0; this.inR[off] = R ? R[i] : 0;
+      if (++this.n === this.H) { this.n = 0; this.frame(params.hard[0]); }
+    }
+    return true;
+  }
+}
+registerProcessor("hadi-sep", HadiSep);`;
+async function initSep(upA, upB) {
+  if (!ctx.audioWorklet || !window.AudioWorkletNode) return;
+  const url = URL.createObjectURL(new Blob([SEP_CODE], { type: "application/javascript" }));
+  await ctx.audioWorklet.addModule(url);
+  const mk = up => { const n = new AudioWorkletNode(ctx, "hadi-sep", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2] }); up.connect(n); return n; };
+  G.sepA = mk(upA); G.sepB = mk(upB);
+  const g = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
+  G.ambA = g(1); G.dirA = g(1); G.dirB = g(0);
+  // نسخة مونو من صوت المعلق: لما تشيل الجمهور، تلغي بقايا الجمهور اللي تسربت للمعلق
+  G.dirAm = g(0); G.dirAm.channelCount = 1; G.dirAm.channelCountMode = "explicit"; G.dirAm.channelInterpretation = "speakers";
+  G.sepA.connect(G.ambA, 0); G.sepA.connect(G.dirA, 1); G.sepA.connect(G.dirAm, 1); G.sepB.connect(G.dirB, 1);
+  [G.ambA, G.dirA, G.dirAm, G.dirB].forEach(n => n.connect(G.mixBus));
+  G.msOut.disconnect();
+  G.useSep = true;
+  applyMix();
+}
+
 function applyMix() {
   const cRaw = +$("#crowd").value, mRaw = +$("#comm").value;
   setAll("[data-crowdval]", e => e.textContent = cRaw + "%");
@@ -408,6 +573,16 @@ function applyMix() {
   G.sideA.gain.setTargetAtTime(c, t, k);
   G.midA.gain.setTargetAtTime(commCh ? 0 : m, t, k);
   G.midB.gain.setTargetAtTime(commCh ? m : 0, t, k);
+  if (G.useSep) {
+    G.ambA.gain.setTargetAtTime(cRaw / 100 * MODES[mode].width, t, k);
+    const cl = 1 - Math.min(1, cRaw / 100);
+    G.dirA.gain.setTargetAtTime(commCh ? 0 : m * (1 - cl), t, k);
+    G.dirAm.gain.setTargetAtTime(commCh ? 0 : m * cl, t, k);
+    G.dirB.gain.setTargetAtTime(commCh ? m : 0, t, k);
+    // كل ما نزّلت المعلق، الفصل يصير أشد
+    const crowdLow = 1 - Math.min(1, cRaw / 100), commLow = commCh ? 1 : 1 - Math.min(1, m);
+    G.sepA.parameters.get("hard").setTargetAtTime(Math.max(-1, Math.min(1, commLow - crowdLow)), t, k);
+  }
 }
 $("#crowd").oninput = applyMix; $("#comm").oninput = applyMix;
 const PRESETS = { normal: [100, 100], stadium: [260, 25], nocomm: [200, 0] };
@@ -559,7 +734,7 @@ $("#radioGo").onclick = () => {
 $("#radioUrl").value = LS.get("radio", "");
 
 /* ================= مانع التعليق ================= */
-const WD = { last: 0, stuck: 0, good: 0, tries: 0, tried: new Set(), started: false, everPlayed: false, startAt: 0, gaveUp: false, retryT: 0, lastB: 0, stuckB: 0 };
+const WD = { declined: new Set(), asking: false, last: 0, stuck: 0, good: 0, tries: 0, tried: new Set(), started: false, everPlayed: false, startAt: 0, gaveUp: false, retryT: 0, lastB: 0, stuckB: 0 };
 let toastT;
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("show"), 2600); }
 function jumpGap(el) {
@@ -577,25 +752,45 @@ function softRecover(k, el) {
   el.play().catch(() => {});
 }
 const normName = s => s.toLowerCase().replace(/\b(fhd|uhd|hd|sd|4k|hevc|h265|h264|backup|raw|vip|\d{3,4}p)\b|[\s|:._\-()\[\]★]+/g, "");
+// درجة الجودة: نفضّل احتياطي بنفس الجودة، ونتجنب 4K/HEVC (أجهزة كثير ما تشغلها)
+function qualityRank(name) {
+  const s = name.toLowerCase();
+  if (/\b(4k|uhd|2160p|hevc|h\.?265)\b/.test(s)) return 4;
+  if (/\b(fhd|1080p?)\b/.test(s)) return 3;
+  if (/\b(hd|720p?)\b/.test(s)) return 2;
+  if (/\b(sd|480p?|low)\b/.test(s)) return 1;
+  return 2;
+}
 function backupFor(c) {
   const n = normName(c.name); if (!n) return null;
-  const alts = channels.filter(x => x.url !== c.url && normName(x.name) === n);
+  const q = qualityRank(c.name);
+  const alts = channels.filter(x => x.url !== c.url && normName(x.name) === n && !WD.tried.has(x.url) && !WD.declined.has(x.url));
   if (!alts.length) return null;
-  return alts.find(x => !WD.tried.has(x.url)) || alts[0];
+  const cost = x => { const r = qualityRank(x.name); return (r === 4 && q !== 4 ? 100 : 0) + Math.abs(r - q); };
+  return alts.sort((a, b) => cost(a) - cost(b))[0];
 }
 function watchdogTick() {
   if (!cur || WD.gaveUp || SY.busy || (vA.paused && WD.started)) { WD.last = vA.currentTime; }
   else {
     const t = vA.currentTime, prog = t > WD.last + 0.05; WD.last = t;
     if (!WD.started) {
-      if (prog && t > 0.3) { WD.started = true; WD.everPlayed = true; }
+      if (prog && t > 0.3) {
+        WD.started = true; WD.everPlayed = true; WD.startedAt = Date.now();
+        if (WD.asking) { cancelAsk(); toast("رجع البث"); }
+      }
       else if (Date.now() - WD.startAt > 20000) { WD.startAt = Infinity; recoverMain("startup"); }
-    } else if (prog) { WD.stuck = 0; if (++WD.good >= 15) WD.tries = 0; }
+    } else if (prog) {
+      WD.stuck = 0; if (++WD.good >= 15) WD.tries = 0;
+      if (!WD.picChecked && Date.now() - WD.startedAt > 6000) {
+        WD.picChecked = true;
+        if (vA.videoWidth === 0 && !(cur && cur.radio)) tryNextEngine("nopic");
+      }
+    }
     else {
       WD.good = 0; WD.stuck++;
       if (WD.stuck === 2) jumpGap(vA);
-      if (WD.stuck === 4) { toast("نعيد الاتصال…"); softRecover("A", vA); }
-      if (WD.stuck >= 9) { WD.stuck = 0; recoverMain("stall"); }
+      if (WD.stuck === 5) { toast("نعيد الاتصال…"); softRecover("A", vA); }
+      if (WD.stuck >= 12) { WD.stuck = 0; recoverMain("stall"); }
     }
   }
   if (commCh && !vB.paused && !SY.busy) {
@@ -609,6 +804,174 @@ function watchdogTick() {
 setInterval(watchdogTick, 1000);
 window.addEventListener("online", () => { if (cur) { toast("رجع الإنترنت"); playMain(cur, true); } });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ctx && ctx.state === "suspended") ctx.resume(); });
+
+/* ================= تحسين الصورة (تكبير + حدة) ================= */
+// يرسم الفيديو بـ WebGL بدقة الشاشة ويطبّق فلتر حدة ذكي (شبيه AMD FSR/CAS):
+// يقوّي الحواف بدون ما يكبّر التشويش أو يسوي هالات حول الأشياء
+const FX = { level: LS.get("fx", 0), gl: null, prog: null, tex: null, on: false, slow: 0, names: ["عادية", "حدة خفيفة", "حدة قوية"] };
+function fxInit() {
+  if (FX.gl) return true;
+  const cv = $("#fx");
+  const gl = cv.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: false }) || cv.getContext("experimental-webgl");
+  if (!gl) return false;
+  const vs = "attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}";
+  const fs = `precision mediump float;varying vec2 uv;uniform sampler2D t;uniform vec2 px;uniform float sh;uniform float vib;
+    void main(){
+      vec3 c=texture2D(t,uv).rgb;
+      vec3 n=texture2D(t,uv-vec2(0.,px.y)).rgb, s=texture2D(t,uv+vec2(0.,px.y)).rgb;
+      vec3 e=texture2D(t,uv+vec2(px.x,0.)).rgb, w=texture2D(t,uv-vec2(px.x,0.)).rgb;
+      vec3 mn=min(c,min(min(n,s),min(e,w))), mx=max(c,max(max(n,s),max(e,w)));
+      vec3 amp=sqrt(clamp(min(mn,1.-mx)/max(mx,1e-3),0.,1.));
+      vec3 wt=amp*(-1./mix(8.,5.,sh));
+      vec3 o=clamp((c+(n+s+e+w)*wt)/(1.+4.*wt),0.,1.);
+      float l=dot(o,vec3(.299,.587,.114));
+      o=mix(vec3(l),o,1.+vib);
+      gl_FragColor=vec4(clamp(o,0.,1.),1.);
+    }`;
+  const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
+  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return false;
+  gl.useProgram(p);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(p, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  FX.gl = gl; FX.prog = p; FX.tex = tex;
+  FX.u = { px: gl.getUniformLocation(p, "px"), sh: gl.getUniformLocation(p, "sh"), vib: gl.getUniformLocation(p, "vib") };
+  return true;
+}
+function fxDraw() {
+  const gl = FX.gl, cv = $("#fx"), vw = vA.videoWidth, vh = vA.videoHeight;
+  if (!gl || !vw || vA.readyState < 2) return false;
+  const t0 = performance.now();
+  // دقة الرسم = دقة الشاشة (بحد أعلى 4K) — هنا يصير التكبير
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), W = Math.min(3840, Math.round(cv.clientWidth * dpr)), H = Math.min(2160, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const sc = Math.min(W / vw, H / vh), dw = Math.round(vw * sc), dh = Math.round(vh * sc);
+  gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.viewport((W - dw) >> 1, (H - dh) >> 1, dw, dh);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, vA);
+  gl.uniform2f(FX.u.px, 1 / vw, 1 / vh);
+  gl.uniform1f(FX.u.sh, FX.level === 2 ? 1.0 : 0.45);
+  gl.uniform1f(FX.u.vib, FX.level === 2 ? 0.12 : 0.06);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const dt = performance.now() - t0;
+  FX.slow = dt > 25 ? FX.slow + 1 : Math.max(0, FX.slow - 1);
+  if (FX.slow > 90) { setFx(0); toast("الجهاز ما يتحمل تحسين الصورة — رجعناها عادية"); }
+  return true;
+}
+function fxLoop() {
+  if (!FX.on) return;
+  try { fxDraw(); } catch (e) { setFx(0); toast("تحسين الصورة ما يشتغل على هالجهاز"); return; }
+  if (vA.requestVideoFrameCallback) vA.requestVideoFrameCallback(fxLoop); else requestAnimationFrame(fxLoop);
+}
+function setFx(level) {
+  if (level && !fxInit()) { toast("تحسين الصورة ما يشتغل على هالجهاز"); level = 0; }
+  FX.level = level; LS.set("fx", level); FX.slow = 0;
+  const was = FX.on; FX.on = level > 0;
+  document.body.classList.toggle("fxon", FX.on);
+  setAll("[data-fxname]", e => e.textContent = FX.names[level]);
+  $$("#fxModes button").forEach(b => b.classList.toggle("on", +b.dataset.fx === level));
+  if (FX.on && !was) fxLoop();
+}
+$$("#fxModes button").forEach(b => b.onclick = () => { setFx(+b.dataset.fx); toast("الصورة: " + FX.names[+b.dataset.fx]); });
+vA.addEventListener("playing", () => { if (FX.on && vA.requestVideoFrameCallback) fxLoop(); });
+
+/* ================= دوّر بث أوضح لنفس المباراة ================= */
+// 1) جدول البرامج (لو متوفر) يرتب القنوات اللي تعرض نفس العنوان
+// 2) نتأكد فعليًا: صوت الملعب في القناة الثانية لازم يطابق صوت قناتك (نفس تقنية المزامنة)
+// 3) نعرض النتائج من الأوضح للأضعف وأنت تختار
+const SPORT = /sport|بي ?ان|bein|sky|dazn|espn|ssc|alkass|الكاس|tnt|movistar|eurosport|canal|bt ?sport|premier|laliga|liga|serie ?a|bundesliga|ligue|fox|arena|abu ?dhabi|ad ?sport|thmanyah|ثمانية|shahid|شاهد|match|football|soccer|رياض|كورة|دوري|sport ?tv|supersport|nova|cosmote|ziggo|viaplay|setanta|astro/i;
+const FIND = { busy: false, cancel: false, suggested: new Set() };
+const b64 = t => { try { return decodeURIComponent(escape(atob(t))); } catch (e) { try { return atob(t); } catch (e2) { return t || ""; } } };
+async function epgTitle(c) {
+  if (!XT || c.sid == null) return "";
+  try {
+    const j = await getJSON(`${XT.base}&action=get_short_epg&stream_id=${c.sid}&limit=3`);
+    const now = Date.now() / 1000, L = (j && j.epg_listings) || [];
+    const e = L.find(x => +x.start_timestamp <= now && now < +x.stop_timestamp) || L[0];
+    return e ? b64(e.title) : "";
+  } catch (e) { return ""; }
+}
+const STOP = new Set(["vs", "v", "x", "live", "fc", "cf", "sc", "ac", "the", "match", "مباشر", "ضد", "مباراة", "الدوري", "hd", "fhd"]);
+const toks = t => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter(w => w.length > 1 && !STOP.has(w)));
+function titleSim(a, b) { const A = toks(a), B = toks(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach(w => { if (B.has(w)) n++; }); return n / Math.min(A.size, B.size); }
+
+function findStatus(t) { $("#findStatus").textContent = t; }
+async function probe(c) {
+  let failed = false;
+  resetSync();
+  playOn("B", vB, c.url, { lowest: true, onFail: () => { failed = true; } });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 35000 && !FIND.cancel && !failed) {
+    await sleep(1000);
+    if (SY.filled >= SY.rate * 14) {
+      const m = measure();
+      if (m && m.conf >= 8) return { same: true, h: vB.videoHeight, w: vB.videoWidth };
+      if (SY.filled >= SY.rate * 28) break;
+    }
+  }
+  return { same: false };
+}
+async function findBetter() {
+  if (!cur) return toast("شغّل المباراة أول");
+  if (commCh) return toast("رجّع المعلق لنفس القناة أول");
+  if (FIND.busy) { $("#mFind").hidden = false; return; }
+  initAudio();
+  FIND.busy = true; FIND.cancel = false;
+  const me = cur, myH = vA.videoHeight || 0;
+  $("#findList").innerHTML = ""; $("#mFind").hidden = false; setTimeout(() => $("#findStop").focus(), 30);
+  findStatus("يجمع القنوات الرياضية…");
+  let cands = channels.filter(c => c.url !== me.url && SPORT.test(c.name + " " + c.group));
+  const myTitle = await epgTitle(me);
+  if (myTitle && cands.length) {
+    findStatus(`يدوّر على «${myTitle}» في جدول البرامج…`);
+    const scored = [];
+    for (let i = 0; i < Math.min(cands.length, 80) && !FIND.cancel; i += 8) {
+      const part = cands.slice(i, i + 8);
+      const ts = await Promise.all(part.map(epgTitle));
+      part.forEach((c, k) => scored.push([c, titleSim(myTitle, ts[k])]));
+    }
+    scored.sort((a, b) => b[1] - a[1]);
+    cands = scored.filter(x => x[1] >= 0.5).map(x => x[0]).concat(scored.filter(x => x[1] < 0.5).map(x => x[0]));
+  } else {
+    // بدون جدول: نبدأ بنفس اسم القناة (جودات ثانية) وبعدها الباقي
+    const n = normName(me.name);
+    cands.sort((a, b) => (normName(b.name) === n) - (normName(a.name) === n));
+  }
+  cands = cands.slice(0, 12);
+  const found = [];
+  for (let i = 0; i < cands.length && !FIND.cancel && cur === me; i++) {
+    findStatus(`يفحص ${cands[i].name} (${i + 1} من ${cands.length})… لقى ${found.length}`);
+    const r = await probe(cands[i]);
+    if (r.same) { found.push({ c: cands[i], h: r.h }); renderFound(found, myH); if (r.h >= 1080 && r.h > myH) break; }
+  }
+  stopEngine("B", vB); resetSync();
+  FIND.busy = false;
+  if (cur !== me) return;
+  const better = found.filter(f => f.h > myH);
+  findStatus(FIND.cancel ? "وقفنا البحث." : found.length
+    ? (better.length ? `لقيت ${found.length} بث لنفس المباراة — ${better.length} منها أوضح من الحالي (${myH}p):` : `لقيت ${found.length} بث لنفس المباراة، بس ما فيه أوضح من الحالي (${myH}p).`)
+    : "ما لقيت قناة ثانية تنقل نفس المباراة.");
+  renderFound(found, myH);
+}
+function renderFound(found, myH) {
+  const box = $("#findList"); box.innerHTML = "";
+  [...found].sort((a, b) => b.h - a.h).forEach(f => {
+    const r = chRow({ ...f.c, name: `${f.c.name}  —  ${f.h ? f.h + "p" : "؟"}${f.h > myH ? "  ⬆ أوضح" : ""}` }, () => { closeModals(); playMain(f.c); }, false);
+    box.appendChild(r);
+  });
+}
+$("#findStop").onclick = () => { FIND.cancel = true; if (!FIND.busy) closeModals(); };
+// الجودة ضعيفة؟ نقترح البحث مرة وحدة لكل قناة
+setInterval(() => {
+  if (!cur || !WD.started || FIND.busy || commCh || modalOpen() || FIND.suggested.has(cur.url)) return;
+  if (Date.now() - WD.startedAt < 40000 || !vA.videoHeight || vA.videoHeight >= 720) return;
+  if (!channels.some(c => c.url !== cur.url && SPORT.test(c.name + " " + c.group))) return;
+  FIND.suggested.add(cur.url);
+  ask("الجودة ضعيفة", `هالبث ${vA.videoHeight}p. أدور لك على بث أوضح لنفس المباراة في قنواتك؟`, "دوّر", "لا").then(ok => { if (ok) findBetter(); });
+}, 5000);
 
 /* ================= الإعادة واللقطات ================= */
 function seekBoth(delta) {
@@ -633,6 +996,10 @@ function replay() {
   seekBoth(-Math.min(10, vA.currentTime - (vA.buffered.length ? vA.buffered.start(0) : 0))); toast("⟲ إعادة");
 }
 function goLive() { if (cur && behindLive() > 3) { seekBoth(behindLive()); toast("رجعنا للمباشر"); } }
+setInterval(() => {
+  const i = cur && vA.videoWidth ? `${vA.videoWidth}×${vA.videoHeight} · ${engineName()}` : (cur ? engineName() : "");
+  setAll("[data-info]", e => e.textContent = i);
+}, 2000);
 setInterval(() => { const b = !!cur && behindLive() > 6; $("#liveBadge").classList.toggle("behind", b); setAll("[data-live]", e => e.classList.toggle("behind", b)); }, 1000);
 
 const HL = { lastAt: -1e9, hist: [], hot: 0 };
@@ -709,7 +1076,22 @@ function showSetTab(t) { $$("#setTabs button").forEach(b => b.classList.toggle("
 function showSrcTab() { $$("#srcTabs button").forEach(b => b.classList.toggle("on", b.dataset.t === srcTab)); $$("[data-pane=src] .pane[data-t]").forEach(p => p.hidden = p.dataset.t !== srcTab); }
 $$("#setTabs button").forEach(b => b.onclick = () => showSetTab(b.dataset.st));
 $$("#srcTabs button").forEach(b => b.onclick = () => { srcTab = b.dataset.t; showSrcTab(); });
-function closeModals() { $$(".modal").forEach(m => m.hidden = true); if (isTV()) refocus(); }
+let askResolve = null;
+function ask(title, text, yes = "نعم", no = "لا") {
+  return new Promise(res => {
+    if (askResolve) askResolve(null);
+    askResolve = res;
+    $("#askTitle").textContent = title; $("#askText").textContent = text;
+    $("#askYes").textContent = yes; $("#askNo").textContent = no;
+    $("#mAsk").hidden = false;
+    setTimeout(() => $("#askYes").focus(), 30);
+  });
+}
+function answerAsk(v) { const r = askResolve; askResolve = null; $("#mAsk").hidden = true; if (isTV()) refocus(); if (r) r(v); }
+function cancelAsk() { if (askResolve || !$("#mAsk").hidden) answerAsk(null); }
+$("#askYes").onclick = () => answerAsk(true);
+$("#askNo").onclick = () => answerAsk(false);
+function closeModals() { if (askResolve) answerAsk(false); if (FIND.busy) FIND.cancel = true; $$(".modal").forEach(m => m.hidden = true); if (isTV()) refocus(); }
 $$("[data-close]").forEach(b => b.onclick = closeModals);
 $$(".modal").forEach(m => m.addEventListener("click", e => { if (e.target === m) closeModals(); }));
 $("#btnSettings").onclick = () => openSettings();
@@ -736,6 +1118,8 @@ $("#saveSrc").onclick = async () => {
 /* ================= أزرار عامة (data-act) ================= */
 const ACTS = {
   pickComm: () => openPick("comm"), search: () => openPick("search"), settings: () => openSettings(),
+  findBetter: () => findBetter(),
+  cycleFx: () => { setFx((FX.level + 1) % 3); toast("الصورة: " + FX.names[FX.level]); },
   cycleMode: () => { const k = Object.keys(MODES); setMode(k[(k.indexOf(mode) + 1) % k.length]); toast("الصوت: " + MODES[mode].name); },
   replay, live: goLive, fav: () => cur && toggleFav(cur),
   syncNow: () => { $("#autoSync").checked = true; resetSync(); setSync("wait", "جاري المزامنة…"); },
@@ -822,8 +1206,26 @@ function hadiBack() {
 }
 window.hadiBack = hadiBack;
 
+// خانات الكتابة: سهم تحت/OK ينقل للخانة اللي بعدها بالترتيب، وآخر خانة تحفظ
+function inputNav(e) {
+  const k = e.key, el = e.target;
+  if (el.tagName !== "INPUT" || !el.closest(".modal") || el.type === "file") return false;
+  const ins = focusables(el.closest(".card")).filter(x => x.tagName === "INPUT" && x.type !== "file");
+  const i = ins.indexOf(el);
+  if (k === "ArrowUp" && i > 0) { ins[i - 1].focus(); return true; }
+  if ((k === "ArrowDown" || k === "Enter") && i >= 0 && i < ins.length - 1) { ins[i + 1].focus(); return true; }
+  if (k === "Enter") {
+    if (["xsPass", "m3uUrl"].includes(el.id)) { $("#saveSrc").click(); return true; }
+    if (el.id === "radioUrl") { $("#radioGo").click(); return true; }
+    if (el.id === "pickSearch") { const f = $("#pickList .ch"); if (f) f.focus(); return true; }
+  }
+  if (k === "ArrowDown" && isTV()) { const n = el.closest(".card").querySelector(".actions button, #pickList .ch"); if (n) n.focus(); return true; }
+  return false;
+}
+
 document.addEventListener("keydown", e => {
   const k = e.key, tag = e.target.tagName;
+  if (inputNav(e)) { e.preventDefault(); return; }
   if (!isTV()) {
     if (tag === "INPUT" || tag === "SELECT") { if (k === "Escape") closeModals(); return; }
     if (k === "f" || k === "F") toggleFs();
@@ -853,5 +1255,6 @@ document.addEventListener("keydown", e => {
 /* ================= البداية ================= */
 buildSwatches();
 applyLook();
+setFx(FX.level);
 setMode(mode);
 loadSource().then(() => { if (isTV()) refocus(); });
