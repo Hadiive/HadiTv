@@ -478,6 +478,7 @@ class HadiSep extends AudioWorkletProcessor {
     this.re = new Float32Array(N); this.im = new Float32Array(N);
     this.ar = new Float32Array(N); this.ai = new Float32Array(N); this.dr = new Float32Array(N); this.di = new Float32Array(N);
     this.pll = new Float32Array(K); this.prr = new Float32Array(K); this.plr = new Float32Array(K); this.pli = new Float32Array(K);
+    this.dsm = new Float32Array(K); this.gsm = new Float32Array(K).fill(1);
     this.binHz = sampleRate / N;
   }
   fft(re, im, inv) {
@@ -510,8 +511,21 @@ class HadiSep extends AudioWorkletProcessor {
       this.pli[k] = a * this.pli[k] + (1 - a) * (li * rr - lr * ri);
       const coh = Math.sqrt(this.plr[k] * this.plr[k] + this.pli[k] * this.pli[k]) / Math.sqrt(this.pll[k] * this.prr[k] + 1e-20);
       let m = Math.min(1, Math.max(0, (coh - lo) / (hi - lo))); m = m * m * (3 - 2 * m);
-      if (k * this.binHz < 120) m = 0;
-      const g = 1 - m;
+      if (k === 0) m = 0;
+      let g = 1 - m;
+      // وضع "المعلق صفر": صدى الاستوديو وبقايا صوت المعلق تجي بعد كلامه مباشرة وبنفس الترددات،
+      // فنتوقعها من صوت المعلق اللي قبلها (ذاكرة ~200ms) ونطرحها من صوت الجمهور
+      if (hard > 0.5) {
+        const ed = m * m * (el + er), ea = g * g * (el + er) + 1e-12;
+        this.dsm[k] = Math.max(ed, this.dsm[k] * 0.95);
+        const hz = k * this.binHz;
+        if (hz > 30 && hz < 6000) {
+          const beta = (hard - 0.5) * 2 * 0.6;
+          let sg = Math.max(0.03, 1 - beta * this.dsm[k] / ea);
+          sg = this.gsm[k] = sg < this.gsm[k] ? sg : 0.7 * this.gsm[k] + 0.3 * sg;   // ينزل بسرعة ويرجع بهدوء
+          g *= sg;
+        }
+      } else { this.dsm[k] = 0; this.gsm[k] = 1; }
       // محيطي (الجمهور) و مباشر (المعلق) — نحطهم بصيغة L + iR عشان iFFT واحد يطلع القناتين
       const alr = lr * g, ali = li * g, arr = rr * g, ari = ri * g;
       const dlr = lr * m, dli = li * m, drr = rr * m, dri = ri * m;

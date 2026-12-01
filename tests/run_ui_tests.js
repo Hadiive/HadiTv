@@ -316,8 +316,8 @@ test("مزامنة على بث مباشر + تبقى ثابتة 90 ثانية", 
 }, { long: true });
 
 /* =============== الصوت =============== */
-async function spectrum(p) {
-  return p.evaluate(async () => {
+async function spectrum(p, N = 20) {
+  return p.evaluate(async (N) => {
     if (!window.__an) {
       const sp = ctx.createChannelSplitter(2), aL = ctx.createAnalyser(), aR = ctx.createAnalyser(), side = ctx.createAnalyser();
       [aL, aR, side].forEach(a => { a.fftSize = 8192; a.smoothingTimeConstant = 0; });
@@ -326,7 +326,7 @@ async function spectrum(p) {
       window.__an = { aL, aR, side };
     }
     const { aL, side } = window.__an, bin = f => Math.round(f / (ctx.sampleRate / 8192));
-    const acc = { f1000: 0, f1500: 0, side: 0, all: 0 }, N = 20, buf = new Float32Array(4096), tbuf = new Float32Array(8192);
+    const acc = { f1000: 0, f1500: 0, side: 0, all: 0 }, buf = new Float32Array(4096), tbuf = new Float32Array(8192);
     for (let i = 0; i < N; i++) {
       aL.getFloatFrequencyData(buf);
       const pk = f => { let m = -200; for (let k = bin(f) - 2; k <= bin(f) + 2; k++) m = Math.max(m, buf[k]); return m; };
@@ -336,7 +336,7 @@ async function spectrum(p) {
       await new Promise(r => setTimeout(r, 100));
     }
     return acc;
-  });
+  }, N);
 }
 const db = x => 20 * Math.log10(Math.max(x, 1e-9));
 test("فصل الصوت: خفض المعلق والجمهور يشتغل فعليًا", async (A) => {
@@ -370,6 +370,16 @@ test("المعلق صفر = صفر فعلًا (حتى لو المعلق مايل
   const back = await spectrum(p);
   A(back.f1000 >= base.f1000 - 3, `رجّعته 100% ورجع المعلق (${base.f1000.toFixed(1)} → ${back.f1000.toFixed(1)} dB)`);
   A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
+test("المعلق صفر مع صدى أستوديو (أصعب حالة) — ما يتسمع", async (A) => {
+  const p = await open({ list: [["Reverb", vod("PR")]] });
+  await play(p, 0); await waitPlaying(p); await sleep(3000);
+  const base = await spectrum(p, 80);
+  await p.evaluate(() => { document.querySelector("#comm").value = 0; applyMix(); }); await sleep(1500);
+  const off = await spectrum(p, 80);
+  const drop = db(base.all) - db(off.all);
+  A(drop >= 30, `صوت المعلق (مع الصدى) نزل ${drop.toFixed(1)} dB (المطلوب ≥ 30)`);
   await p.close2();
 });
 test("تبديل المعلق: صوت معلق القناة الثانية بدل الأول", async (A) => {
