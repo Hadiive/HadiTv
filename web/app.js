@@ -125,7 +125,8 @@ async function loadXtreamVod(base, server, user, pass) {
     const [vc, vs] = await Promise.all([getJSON(base + "&action=get_vod_categories"), getJSON(base + "&action=get_vod_streams")]);
     const cm = {}; (Array.isArray(vc) ? vc : []).forEach(c => cm[c.category_id] = c.category_name);
     LIB.movie = (Array.isArray(vs) ? vs : []).filter(x => x && x.stream_id != null).map(x => ({
-      name: String(x.name || "فيلم").trim(), logo: x.stream_icon || "", group: cm[x.category_id] || "أخرى", kind: "movie",
+      name: String(x.name || "فيلم").trim(), logo: x.stream_icon || "", group: cm[x.category_id] || "أخرى", kind: "movie", vid: x.stream_id,
+      meta: { rating: x.mpaa_rating || x.age || x.certification || "", adult: x.is_adult == 1, genre: x.genre || "" },
       url: `${server}/movie/${u}/${p}/${x.stream_id}.${x.container_extension || "mp4"}` }));
   } catch (e) { /* السيرفر ما يدعم الأفلام */ }
   try {
@@ -133,6 +134,7 @@ async function loadXtreamVod(base, server, user, pass) {
     const cm = {}; (Array.isArray(sc) ? sc : []).forEach(c => cm[c.category_id] = c.category_name);
     LIB.series = (Array.isArray(ss) ? ss : []).filter(x => x && x.series_id != null).map(x => ({
       name: String(x.name || "مسلسل").trim(), logo: x.cover || "", group: cm[x.category_id] || "أخرى", kind: "series",
+      meta: { rating: x.mpaa_rating || x.age || x.certification || "", adult: x.is_adult == 1, genre: x.genre || "" },
       sid: x.series_id, url: `series:${x.series_id}` }));
   } catch (e) { /* السيرفر ما يدعم المسلسلات */ }
   XT.vod = { server, u, p };
@@ -188,7 +190,7 @@ async function loadSource() {
 
 // مسلسل من Xtream: نجيب الحلقات أول. غير كذا: نشغّل على طول
 function openItem(c) { if (c.kind === "series" && c.sid != null) openSeries(c); else playMain(c); }
-async function openSeries(s) {
+async function openSeries(s, startSeason, focusUrl) {
   $("#seriesTitle").textContent = s.name; $("#seasonChips").innerHTML = ""; $("#episodeList").innerHTML = '<div class="note">جاري تحميل الحلقات…</div>';
   $("#mSeries").hidden = false;
   let info;
@@ -200,7 +202,7 @@ async function openSeries(s) {
   const makeEp = (sn, e, i) => {
     const num = +e.episode_num || (i + 1);
     return { name: `${s.name} — الموسم ${sn} الحلقة ${num}`, logo: (e.info && e.info.movie_image) || s.logo, group: s.group, kind: "episode",
-      url: `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}`, ctx: { makeEp, eps, seasons, sn, i } };
+      url: `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}`, ctx: { makeEp, eps, seasons, sn, i, series: s, info: info && info.info } };
   };
   const show = sn => {
     $$("#seasonChips .chip").forEach(b => b.classList.toggle("on", b.dataset.s === sn));
@@ -223,7 +225,8 @@ async function openSeries(s) {
     setTimeout(() => { const f = $("#episodeList .ep"); if (f && isTV()) f.focus(); }, 30);
   };
   seasons.forEach(sn => { const b = document.createElement("button"); b.className = "chip"; b.dataset.s = sn; b.textContent = "الموسم " + sn; b.onclick = () => show(sn); $("#seasonChips").appendChild(b); });
-  show(seasons[0]);
+  show(startSeason && eps[startSeason] ? String(startSeason) : seasons[0]);
+  if (focusUrl) setTimeout(() => { const i = (eps[startSeason] || []).findIndex((e, k) => makeEp(startSeason, e, k).url === focusUrl); const b = $$("#episodeList .ep")[i]; if (b) b.focus(); }, 60);
 }
 // الأفلام والحلقات: نكمل من وين وقفت
 const nearEnd = () => Math.min(90, vA.duration * 0.05);   // آخر الفيلم = خلص
@@ -240,6 +243,177 @@ vA.addEventListener("loadedmetadata", () => {
   if (t > 30 && t < vA.duration - nearEnd()) { vA.currentTime = t; toast("كمّلنا من وين وقفت"); }
 });
 setInterval(() => { const v = isVod(cur); $("#liveBadge").hidden = v; setAll("[data-live]", e => e.hidden = v); }, 1000);
+
+/* ---------- تخطي المقدمة ----------
+   نفس طريقة Plex/Jellyfin: موسيقى المقدمة نفسها في كل حلقة.
+   1) أول حلقة تشوفها من بدايتها: نحفظ "بصمة" صوت أول 5 دقايق.
+   2) الحلقة الثانية: نقارن صوتها بالبصمة؛ الجزء اللي يتطابق = المقدمة، فنحفظ بدايتها ونهايتها.
+   3) من بعدها: أول ما تبدأ المقدمة (بعد ~4 ثواني منها) يطلع زر التخطي، أو يتخطاها لحاله إذا فعلت التلقائي. */
+const INTRO = { key: null, codes: [], times: [], prev: null, lastT: -1, nextT: null, prof: null, match: null, skipAt: null, done: false, saveT: 0 };
+const FPS = 16, F = FPS / 4;   // 16 بصمة بالثانية (نافذة 0.37ث متداخلة مثل طريقة Shazam/Philips)
+function introKey(c) { return c && c.kind === "episode" && c.ctx && c.ctx.series ? "intro:" + c.ctx.series.name : null; }
+function introReset() {
+  INTRO.key = introKey(cur); INTRO.codes = []; INTRO.times = []; INTRO.prev = null; INTRO.lastT = -1; INTRO.nextT = null; INTRO.base = null; INTRO.q = [];
+  INTRO.prof = INTRO.key ? LS.get(INTRO.key, null) : null; INTRO.match = null; INTRO.lastCheck = 0; INTRO.skipAt = null; INTRO.done = false;
+  setAll("[data-skipbtn]", e => e.classList.remove("on"));
+}
+const bits = v => { let n = 0; while (v) { n += v & 1; v >>= 1; } return n; };
+function ber(a, ai, b, bi, len) { let d = 0; for (let k = 0; k < len; k++) d += bits(a[ai + k] ^ b[bi + k]); return d / (7 * len); }
+function bestAlign(live, ref, len) {   // نلقى أقرب مكان في المرجع لآخر "len" بصمة
+  if (live.length < len || ref.length < len) return null;
+  const li = live.length - len; let best = 1, at = -1;
+  for (let r = 0; r + len <= ref.length; r++) { const v = ber(live, li, ref, r, len); if (v < best) { best = v; at = r; } }
+  return { ber: best, at };
+}
+const decodeCodes = str => [...(str || "")].map(ch => ch.charCodeAt(0) - 48);
+const encodeCodes = arr => arr.map(v => String.fromCharCode(48 + v)).join("");
+// معالج الصوت يرسل طاقة 8 نطاقات لكل إطار صغير (~11ms) مع وقته بالضبط.
+// نجمعها بنوافذ 0.37ث كل 1/16 ثانية على وقت الحلقة نفسه، فالبصمة ما تتأثر بمتى بدأ التشغيل
+function introBands(q) {
+  if (!ctx || !cur || !isVod(cur) || vA.paused || vA.seeking) { INTRO.prev = null; INTRO.q = []; INTRO.base = null; return; }
+  if (introKey(cur) !== INTRO.key) introReset();
+  if (!INTRO.key) return;
+  const now = vA.currentTime - ctx.currentTime;   // وقت الحلقة = وقت الصوت + هذا الفرق
+  INTRO.q = INTRO.q || [];
+  for (let i = 0; i < q.length; i += 9) {
+    const f = { m: q[i] + now, e: q.slice(i + 1, i + 9) }, L = INTRO.q[INTRO.q.length - 1];
+    if (L && Math.abs(f.m - L.m) > 1) { INTRO.q = []; INTRO.base = null; INTRO.prev = null; }   // تقديم/تأخير
+    INTRO.q.push(f);
+  }
+  const Q = INTRO.q, HW = 0.185, last = Q[Q.length - 1].m;
+  if (INTRO.base == null) { INTRO.base = Math.ceil((Q[0].m + HW) * FPS) / FPS; INTRO.codes = []; INTRO.times = []; INTRO.match = null; INTRO.lastCheck = 0; INTRO.prev = null; }
+  let t = null;
+  while (true) {
+    const g = INTRO.base + INTRO.codes.length / FPS + (INTRO.prev ? 0 : -1 / FPS);
+    if (g + HW > last) break;
+    const e = [0, 0, 0, 0, 0, 0, 0, 0];
+    for (const f of Q) if (Math.abs(f.m - g) <= HW) for (let b = 0; b < 8; b++) e[b] += f.e[b];
+    if (INTRO.prev) {
+      let code = 0;
+      for (let b = 0; b < 7; b++) if ((e[b] - e[b + 1]) - (INTRO.prev[b] - INTRO.prev[b + 1]) > 0) code |= 1 << b;
+      INTRO.codes.push(code); INTRO.times.push(g); t = g;
+    }
+    INTRO.prev = e;
+    while (Q.length && Q[0].m < g - HW) Q.shift();
+  }
+  if (t == null || t > 330) return;
+  introLogic(t);
+}
+function introLogic(t) {
+  const P = INTRO.prof;
+  if (!P) {   // أول حلقة: نحفظ البصمة (لازم تكون من البداية)
+    if (INTRO.times[0] > 8) return;
+    if (Date.now() - INTRO.saveT > 5000 && INTRO.codes.length > 10 * F) { LS.set(INTRO.key, { ref: encodeCodes(INTRO.codes), t0: INTRO.times[0] }); INTRO.saveT = Date.now(); }
+    return;
+  }
+  if (P.intro) {   // نعرف المقدمة: ندوّر عليها
+    // نتأكد بـ 8 ثواني (32 بصمة) عشان المقاطع المتكررة داخل المقدمة ما تلخبط المكان
+    const W = Math.min(32 * F, Math.floor(decodeCodes(P.intro).length / 2));
+    if (INTRO.done || INTRO.codes.length < W || INTRO.codes.length % F) return;
+    const ref = decodeCodes(P.intro), m = bestAlign(INTRO.codes, ref, W);
+    if (m && m.ber < 0.28) {
+      const left = (ref.length - (m.at + W)) / FPS;
+      if (left > 3) {
+        INTRO.skipAt = t + left; INTRO.done = true;
+        INTRO.dbg = { at: m.at, ber: m.ber, t, n: INTRO.codes.length, rl: ref.length, base: INTRO.base, W };
+        setAll("[data-skipbtn]", e => e.classList.add("on"));
+        if (LS.get("autoSkip", false)) { vA.currentTime = INTRO.skipAt; toast("⏭ تخطينا المقدمة"); }
+        else { toast("⏭ المقدمة بدأت — اضغط تخطي المقدمة"); if (isTV()) { showOv(); const b = $("#tvOv [data-skipbtn]"); if (b) b.focus(); } }
+      }
+    }
+    return;
+  }
+  // الحلقة الثانية: نتعلم المقدمة من التطابق مع الحلقة الأولى
+  const WL = 10 * F;
+  if (INTRO.codes.length < WL || INTRO.codes.length - (INTRO.lastCheck || 0) < 2 * F) return;
+  INTRO.lastCheck = INTRO.codes.length;
+  const ref = decodeCodes(P.ref), m = bestAlign(INTRO.codes, ref, WL);
+  if (!m) return;
+  if (m.ber < 0.3) {
+    if (!INTRO.match) INTRO.match = { liveStart: INTRO.codes.length - WL, refStart: m.at, len: WL };
+    else if (Math.abs((m.at - INTRO.match.refStart) - (INTRO.codes.length - WL - INTRO.match.liveStart)) <= 3 * F) { INTRO.match.len = INTRO.codes.length - INTRO.match.liveStart; INTRO.match.bad = 0; }
+    else INTRO.match = { liveStart: INTRO.codes.length - WL, refStart: m.at, len: WL };
+  } else if (INTRO.match && INTRO.match.len >= 15 * FPS && !INTRO.match.bad) { INTRO.match.bad = 1;   // أول مرة يختلف: يمكن تقطيع، ننتظر الفحص الجاي
+  } else if (INTRO.match && INTRO.match.len >= 15 * FPS) {   // خلص التطابق (15 ثانية أو أكثر) = هذي المقدمة
+    // نحدد البداية والنهاية بدقة: نقارن بصمة ببصمة على نفس المحاذاة ونلقى أطول جزء متطابق
+    const off = INTRO.match.refStart - INTRO.match.liveStart, L = INTRO.codes, err = [];
+    for (let i = 0; i < L.length; i++) { const r = i + off; err.push(r >= 0 && r < ref.length ? bits(L[i] ^ ref[r]) / 7 : 1); }
+    let best = [0, 0], runStart = -1;
+    for (let i = 0; i <= err.length; i++) {
+      let avg = 1; if (i < err.length) { let s2 = 0, n = 0; for (let k = Math.max(0, i - 6 * F); k <= Math.min(err.length - 1, i + 6 * F); k++) { s2 += err[k]; n++; } avg = s2 / n; }
+      if (avg < 0.3) { if (runStart < 0) runStart = i; } else if (runStart >= 0) { if (i - runStart > best[1] - best[0]) best = [runStart, i]; runStart = -1; }
+    }
+    const a = best[0] + off, z = best[1] + off;
+    if (z - a < 10 * FPS) { INTRO.match = null; return; }
+    P.intro = encodeCodes(ref.slice(a, z)); P.introSec = (z - a) / FPS; LS.set(INTRO.key, P); INTRO.prof = P;
+    toast("تعلمت مقدمة المسلسل — من الحلقة الجاية تقدر تتخطاها");
+    INTRO.match = null; INTRO.done = true;
+  } else INTRO.match = null;
+}
+
+vA.addEventListener("loadedmetadata", () => introReset());
+function skipIntro() {
+  if (!isVod(cur)) return;
+  if (INTRO.skipAt && INTRO.skipAt > vA.currentTime) { vA.currentTime = INTRO.skipAt; toast("⏭ تخطينا المقدمة"); INTRO.skipAt = null; }
+  else vodSeek(85);   // ما نعرف المقدمة بعد: نقفز 85 ثانية (طول أغلب المقدمات)
+  setAll("[data-skipbtn]", e => e.classList.remove("on"));
+}
+function setAutoSkip(v) { LS.set("autoSkip", v); setAll("[data-autoskip]", e => e.textContent = v ? "شغال" : "مطفي"); }
+setTimeout(() => setAutoSkip(LS.get("autoSkip", false)), 0);
+
+/* ---------- تحذير المحتوى للكبار ---------- */
+// نعتمد على بيانات السيرفر: التصنيف العمري (R / NC-17 / TV-MA / +18) أو علامة للكبار أو اسم القسم/العنوان
+const ADULT_WORDS = /(^|[^\d])(\+\s?18|18\s?\+)(?!\d)|\b(adults? only|adult|xxx|porn\w*|erotic\w*|nsfw|hentai)\b|للكبار|إباحي|اباحي/i;
+const ADULT_RATING = /^(rated\s*)?(r|nc-?17|tv-?ma|x|r-?18|18\+?|\+18)$/i;
+const ADULT = { ok: new Set(), clean: new Set() };
+function adultWhy(fields) {
+  for (const [label, v] of fields) {
+    if (v === true) return "السيرفر مصنّفه محتوى للكبار";
+    const t = String(v || "").trim(); if (!t) continue;
+    if (label === "rating" && ADULT_RATING.test(t)) return "تصنيفه العمري " + t.toUpperCase();
+    if (label !== "rating" && ADULT_WORDS.test(t)) return label === "group" ? `من قسم "${t}"` : `مكتوب عليه "${t.match(ADULT_WORDS)[0].trim()}"`;
+  }
+  return "";
+}
+async function adultReason(c) {
+  const series = c.ctx && c.ctx.series, info = (c.ctx && c.ctx.info) || {};
+  const f = [], add = (m, name, group) => { if (!m) return; f.push(["flag", !!m.adult], ["rating", m.rating], ["genre", m.genre]); if (name) f.push(["name", name]); if (group) f.push(["group", group]); };
+  add(c.meta, c.name, c.group);
+  if (series) { add(series.meta, series.name, series.group); f.push(["rating", info.mpaa_rating || info.age || info.certification], ["genre", info.genre]); }
+  let why = adultWhy(f);
+  if (!why && c.kind === "movie" && c.vid != null && XT && XT.base) {   // معلومات الفيلم الكاملة (نستنى ثانيتين بالكثير)
+    try {
+      const d = await Promise.race([getJSON(`${XT.base}&action=get_vod_info&vod_id=${c.vid}`), new Promise(r => setTimeout(() => r(null), 2500))]);
+      const i = (d && d.info) || {};
+      why = adultWhy([["flag", i.is_adult == 1 || (d && d.movie_data && d.movie_data.is_adult == 1)], ["rating", i.mpaa_rating || i.age || i.certification || i.mpaa], ["genre", i.genre]]);
+    } catch (e) {}
+  }
+  return why;
+}
+async function adultGate(c) {
+  const key = c.ctx && c.ctx.series ? "s:" + c.ctx.series.name : c.url;
+  if (ADULT.ok.has(key) || ADULT.clean.has(c.url)) return true;
+  const why = await adultReason(c);
+  if (!why) { ADULT.clean.add(c.url); return true; }
+  const what = c.kind === "episode" ? "هذا المسلسل" : c.kind === "movie" ? "هذا الفيلم" : "هذا المحتوى";
+  const ok = await ask("⚠️ تنبيه: محتوى للكبار", `${what} ممكن يكون فيه مشاهد مخلة بالآداب (${why}). متأكد تبي تشغله؟`, "شغّل", "رجوع", true);
+  if (ok) ADULT.ok.add(key);
+  return !!ok;
+}
+
+/* ---------- مستوى الصوت ---------- */
+const VOL = { v: LS.get("vol", 1), muted: false };
+function setVol(v) {
+  VOL.v = Math.max(0, Math.min(2, Math.round(v * 10) / 10)); VOL.muted = false; LS.set("vol", VOL.v);
+  if (G.master) G.master.gain.setTargetAtTime(VOL.v, ctx.currentTime, 0.03);
+  setAll("[data-volname]", e => e.textContent = Math.round(VOL.v * 100) + "%");
+toast("🔊 الصوت " + Math.round(VOL.v * 100) + "%");
+}
+function toggleMute() {
+  VOL.muted = !VOL.muted;
+  if (G.master) G.master.gain.setTargetAtTime(VOL.muted ? 0 : VOL.v, ctx.currentTime, 0.03);
+  setAll("[data-volname]", e => e.textContent = VOL.muted ? "مكتوم" : Math.round(VOL.v * 100) + "%"); toast(VOL.muted ? "🔇 مكتوم" : "🔊 رجع الصوت");
+}
 
 /* ---------- مشغل الأفلام والمسلسلات (تقديم / تأخير / الحلقة التالية) ---------- */
 function nextEpisode(c) {
@@ -491,6 +665,10 @@ function centerMsg(html) { const e = $("#centerMsg"); e.innerHTML = html || ""; 
 function setNow(name) { setAll("[data-now]", e => e.textContent = name); document.title = name + " · Hadi TV"; }
 
 function playMain(c, keepRecovery) {
+  if (isVod(c) && !keepRecovery && !c._gated) {   // تحذير المحتوى للكبار قبل التشغيل
+    adultGate(c).then(ok => { if (ok) { c._gated = true; playMain(c); } });
+    return;
+  }
   initAudio();
   if (!keepRecovery) { WD.tries = 0; WD.tried = new Set(); WD.declined = new Set(); WD.backupFrom = null; cancelAsk(); WD.everPlayed = false; clearHighlights(); BR.reset(); $("#trackBox").hidden = true; }
   clearTimeout(WD.retryT); WD.gaveUp = false;
@@ -598,7 +776,7 @@ function initAudio() {
   lim.threshold.value = -4; lim.knee.value = 2; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.2;
   G.mixBus.connect(G.bass); G.bass.connect(G.treb); G.treb.connect(G.comp); G.comp.connect(G.makeup);
   G.makeup.connect(G.dry); G.makeup.connect(G.verb); G.verb.connect(G.wet);
-  G.dry.connect(G.breakG); G.wet.connect(G.breakG); G.breakG.connect(lim); lim.connect(ctx.destination);
+  G.master = gain(VOL.v); G.dry.connect(G.breakG); G.wet.connect(G.breakG); G.breakG.connect(G.master); G.master.connect(lim); lim.connect(ctx.destination);
 
   const am = ctx.createChannelMerger(4);
   A.side.connect(am, 0, 0); B.side.connect(am, 0, 1); A.mid.connect(am, 0, 2); B.mid.connect(am, 0, 3);
@@ -658,6 +836,11 @@ class HadiSep extends AudioWorkletProcessor {
     this.pll = new Float32Array(K); this.prr = new Float32Array(K); this.plr = new Float32Array(K); this.pli = new Float32Array(K);
     this.dsm = new Float32Array(K); this.gsm = new Float32Array(K).fill(1);
     this.binHz = sampleRate / N;
+    // بصمة تخطي المقدمة: طاقة 8 نطاقات كل ربع ثانية
+    const edges = [100, 180, 300, 450, 650, 900, 1250, 1700, 1950];
+    this.bandOf = new Int8Array(K).fill(-1);
+    for (let k = 0; k < K; k++) { const hz = k * this.binHz; for (let b = 0; b < 8; b++) if (hz >= edges[b] && hz < edges[b + 1]) this.bandOf[k] = b; }
+    this.fpAcc = new Float64Array(8); this.fpN = 0;
   }
   fft(re, im, inv) {
     const n = re.length;
@@ -683,6 +866,7 @@ class HadiSep extends AudioWorkletProcessor {
       const lr = (zr + yr) / 2, li = (zi - yi) / 2, rr = (zi + yi) / 2, ri = (yr - zr) / 2;
       const el = lr * lr + li * li, er = rr * rr + ri * ri;
       side += (lr - rr) * (lr - rr) + (li - ri) * (li - ri); tot += el + er;
+      const bo = this.bandOf[k]; if (bo >= 0) this.fpAcc[bo] += (lr + rr) * (lr + rr) + (li + ri) * (li + ri);
       this.pll[k] = a * this.pll[k] + (1 - a) * el;
       this.prr[k] = a * this.prr[k] + (1 - a) * er;
       this.plr[k] = a * this.plr[k] + (1 - a) * (lr * rr + li * ri);
@@ -712,6 +896,9 @@ class HadiSep extends AudioWorkletProcessor {
     }
     // بث مونو: ما فيه شي نفصله، نخلي الكل "جمهور" عشان ما ينكتم الصوت
     this.mono = side < tot * 1e-5;
+    this.fpQ = this.fpQ || [];
+    this.fpQ.push(currentTime, ...this.fpAcc); this.fpAcc.fill(0);
+    if (this.fpQ.length >= 9 * 8) { this.port.postMessage(this.fpQ); this.fpQ = []; }
     this.fft(ar, ai, true); this.fft(dr, di, true);
     const o = this.ola;
     for (let i = 0; i < N; i++) {
@@ -744,6 +931,7 @@ async function initSep(upA, upB) {
   await ctx.audioWorklet.addModule(url);
   const mk = up => { const n = new AudioWorkletNode(ctx, "hadi-sep", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2] }); up.connect(n); return n; };
   G.sepA = mk(upA); G.sepB = mk(upB);
+  G.sepA.port.onmessage = ev => introBands(ev.data);
   const g = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
   G.ambA = g(1); G.dirA = g(1); G.dirB = g(0);
   // نسخة مونو من صوت المعلق: لما تشيل الجمهور، تلغي بقايا الجمهور اللي تسربت للمعلق
@@ -1001,14 +1189,17 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ct
 /* ================= تحسين الصورة (تكبير + حدة) ================= */
 // يرسم الفيديو بـ WebGL بدقة الشاشة ويطبّق فلتر حدة ذكي (شبيه AMD FSR/CAS):
 // يقوّي الحواف بدون ما يكبّر التشويش أو يسوي هالات حول الأشياء
-const FX = { level: LS.get("fx", 0), gl: null, prog: null, tex: null, on: false, slow: 0, names: ["عادية", "حدة خفيفة", "حدة قوية"] };
+const FX = { level: LS.get("fx", 0), gl: null, prog: null, tex: null, on: false, slow: 0,
+  names: ["عادية", "حدة خفيفة", "حدة قوية", "سينمائي", "ألوان حية", "تقليل التشويش"],
+  // [حدة، ألوان، تباين، تنعيم التشويش]
+  params: [[0, 0, 0, 0], [0.45, 0.06, 0, 0], [1, 0.12, 0, 0], [0.4, 0.15, 0.35, 0], [0.3, 0.35, 0.15, 0], [0.25, 0.05, 0, 0.8]] };
 function fxInit() {
   if (FX.gl) return true;
   const cv = $("#fx");
   const gl = cv.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: false }) || cv.getContext("experimental-webgl");
   if (!gl) return false;
   const vs = "attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}";
-  const fs = `precision mediump float;varying vec2 uv;uniform sampler2D t;uniform vec2 px;uniform float sh;uniform float vib;
+  const fs = `precision mediump float;varying vec2 uv;uniform sampler2D t;uniform vec2 px;uniform float sh;uniform float vib;uniform float con;uniform float dn;
     void main(){
       vec3 c=texture2D(t,uv).rgb;
       vec3 n=texture2D(t,uv-vec2(0.,px.y)).rgb, s=texture2D(t,uv+vec2(0.,px.y)).rgb;
@@ -1017,6 +1208,10 @@ function fxInit() {
       vec3 amp=sqrt(clamp(min(mn,1.-mx)/max(mx,1e-3),0.,1.));
       vec3 wt=amp*(-1./mix(8.,5.,sh));
       vec3 o=clamp((c+(n+s+e+w)*wt)/(1.+4.*wt),0.,1.);
+      vec3 avg=(c*4.+n+s+e+w)/8.;
+      float fl=1.-clamp(dot(mx-mn,vec3(.333))*10.,0.,1.);
+      o=mix(o,avg,dn*fl);
+      o=mix(o,o*o*(3.-2.*o),con);
       float l=dot(o,vec3(.299,.587,.114));
       o=mix(vec3(l),o,1.+vib);
       gl_FragColor=vec4(clamp(o,0.,1.),1.);
@@ -1031,7 +1226,7 @@ function fxInit() {
   const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   FX.gl = gl; FX.prog = p; FX.tex = tex;
-  FX.u = { px: gl.getUniformLocation(p, "px"), sh: gl.getUniformLocation(p, "sh"), vib: gl.getUniformLocation(p, "vib") };
+  FX.u = { px: gl.getUniformLocation(p, "px"), sh: gl.getUniformLocation(p, "sh"), vib: gl.getUniformLocation(p, "vib"), con: gl.getUniformLocation(p, "con"), dn: gl.getUniformLocation(p, "dn") };
   return true;
 }
 function fxDraw() {
@@ -1046,8 +1241,8 @@ function fxDraw() {
   gl.viewport((W - dw) >> 1, (H - dh) >> 1, dw, dh);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, vA);
   gl.uniform2f(FX.u.px, 1 / vw, 1 / vh);
-  gl.uniform1f(FX.u.sh, FX.level === 2 ? 1.0 : 0.45);
-  gl.uniform1f(FX.u.vib, FX.level === 2 ? 0.12 : 0.06);
+  const P = FX.params[FX.level] || FX.params[1];
+  gl.uniform1f(FX.u.sh, P[0]); gl.uniform1f(FX.u.vib, P[1]); gl.uniform1f(FX.u.con, P[2]); gl.uniform1f(FX.u.dn, P[3]);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   const dt = performance.now() - t0;
   FX.slow = dt > 25 ? FX.slow + 1 : Math.max(0, FX.slow - 1);
@@ -1060,6 +1255,7 @@ function fxLoop() {
   if (vA.requestVideoFrameCallback) vA.requestVideoFrameCallback(fxLoop); else requestAnimationFrame(fxLoop);
 }
 function setFx(level) {
+  level = Math.max(0, Math.min(FX.names.length - 1, +level || 0));
   if (level && !fxInit()) { toast("تحسين الصورة ما يشتغل على هالجهاز"); level = 0; }
   FX.level = level; LS.set("fx", level); FX.slow = 0;
   const was = FX.on; FX.on = level > 0;
@@ -1271,14 +1467,14 @@ function showSrcTab() { $$("#srcTabs button").forEach(b => b.classList.toggle("o
 $$("#setTabs button").forEach(b => b.onclick = () => showSetTab(b.dataset.st));
 $$("#srcTabs button").forEach(b => b.onclick = () => { srcTab = b.dataset.t; showSrcTab(); });
 let askResolve = null;
-function ask(title, text, yes = "نعم", no = "لا") {
+function ask(title, text, yes = "نعم", no = "لا", focusNo = false) {
   return new Promise(res => {
     if (askResolve) askResolve(null);
     askResolve = res;
     $("#askTitle").textContent = title; $("#askText").textContent = text;
     $("#askYes").textContent = yes; $("#askNo").textContent = no;
     $("#mAsk").hidden = false;
-    setTimeout(() => $("#askYes").focus(), 30);
+    setTimeout(() => $(focusNo ? "#askNo" : "#askYes").focus(), 30);
   });
 }
 function answerAsk(v) { const r = askResolve; askResolve = null; $("#mAsk").hidden = true; if (isTV()) refocus(); if (r) r(v); }
@@ -1313,10 +1509,12 @@ $("#saveSrc").onclick = async () => {
 const ACTS = {
   pickComm: () => openPick("comm"), search: () => openPick("search"), settings: () => openSettings(),
   findBetter: () => findBetter(),
+  skipIntro: () => skipIntro(), toggleAutoSkip: () => { setAutoSkip(!LS.get("autoSkip", false)); toast("تخطي المقدمة التلقائي: " + (LS.get("autoSkip", false) ? "شغال" : "مطفي")); },
+  volDown: () => setVol(VOL.v - 0.1), volUp: () => setVol(VOL.v + 0.1), mute: () => toggleMute(),
   vodBack: () => vodSeek(-10), vodFwd: () => vodSeek(10), vodToggle: () => vodToggle(),
   nextEp: () => { const n = nextEpisode(cur); if (n) playMain(n); },
   cycleAudio: () => cycleAudio(), cycleSubs: () => cycleSubs(), toggleFs: () => toggleFs(),
-  cycleFx: () => { setFx((FX.level + 1) % 3); toast("الصورة: " + FX.names[FX.level]); },
+  cycleFx: () => { setFx((FX.level + 1) % FX.names.length); toast("الصورة: " + FX.names[FX.level]); },
   cycleMode: () => { const k = Object.keys(MODES); setMode(k[(k.indexOf(mode) + 1) % k.length]); toast("الصوت: " + MODES[mode].name); },
   replay, live: goLive, fav: () => cur && toggleFav(cur),
   syncNow: () => { $("#autoSync").checked = true; resetSync(); setSync("wait", "جاري المزامنة…"); },
@@ -1398,12 +1596,30 @@ function hadiBack() {
   if (!isTV()) return false;
   if (document.body.classList.contains("watching")) {
     if (ovShown()) { hideOv(); return true; }
-    document.body.classList.remove("watching");
-    stopEngine("A", vA); if (commCh) setComm(null);
-    renderTVGrid(); setTimeout(() => { const t = [...$$("#tvGrid .tcard")].find(b => b.textContent.includes(cur ? cur.name : "")) || $("#tvGrid .tcard"); if (t) t.focus(); }, 30);
+    // فيلم أو حلقة: نتأكد قبل ما نطلع
+    if (isVod(cur)) {
+      if (WD.exitAsk) return true;
+      WD.exitAsk = true; const wasPaused = vA.paused; vA.pause();
+      ask("متأكد تبي تطلع؟", cur.kind === "episode" ? "بترجع لحلقات المسلسل، ومكانك محفوظ." : "بترجع لقائمة الأفلام، ومكانك محفوظ.", "اطلع", "كمّل المشاهدة").then(ok => {
+        WD.exitAsk = false;
+        if (ok) leaveWatching(); else if (!wasPaused) vA.play().catch(() => {});
+      });
+      return true;
+    }
+    leaveWatching();
     return true;
   }
   return false;
+}
+function leaveWatching() {
+  const c = cur;
+  if (isVod(c) && isFinite(vA.duration) && vA.currentTime > 30) { const m = LS.get("pos", {}); m[c.url] = vA.currentTime > vA.duration - nearEnd() ? 0 : Math.floor(vA.currentTime); LS.set("pos", m); }
+  document.body.classList.remove("watching");
+  stopEngine("A", vA); if (commCh) setComm(null);
+  renderTVGrid();
+  // من حلقة: نرجع لقائمة حلقات نفس المسلسل ونفس الموسم، وزر رجوع ثاني يرجع لكل المسلسلات
+  if (c && c.kind === "episode" && c.ctx && c.ctx.series) { openSeries(c.ctx.series, c.ctx.sn, c.url); return; }
+  setTimeout(() => { const t = [...$$("#tvGrid .tcard")].find(b => b.textContent.includes(c ? c.name : "")) || $("#tvGrid .tcard"); if (t) t.focus(); }, 30);
 }
 window.hadiBack = hadiBack;
 
@@ -1472,10 +1688,11 @@ document.addEventListener("keydown", e => {
 
 /* ================= البداية ================= */
 // تحديث جديد: ننسى طرق التشغيل المحفوظة عشان القنوات تتجرب من جديد بالمكتبات الجديدة
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 if (LS.get("ver", 0) !== APP_VERSION) { LS.set("eng", {}); LS.set("ver", APP_VERSION); }
 buildSwatches();
 applyLook();
+setAll("[data-volname]", e => e.textContent = Math.round(VOL.v * 100) + "%");
 setAll("[data-version]", e => e.textContent = `Hadi TV — نسخة ${APP_VERSION} · ${/HadiTV-TV/.test(navigator.userAgent) ? "تطبيق التلفزيون" : "نسخة المتصفح"}`);
 setFx(FX.level);
 setMode(mode);

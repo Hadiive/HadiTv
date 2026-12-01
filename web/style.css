@@ -228,3 +228,6 @@ body.tv .seek{height:14px}
 body.tv .seek:focus{outline:none;transform:none;box-shadow:0 0 0 4px var(--accent)}
 body.tv .seek:focus .knob{width:28px;height:28px;margin:-14px 0 0 -14px}
 .vodctl .tv-row,.vodpc .row{direction:ltr}
+
+/* زر تخطي المقدمة يلمع لما تبدأ المقدمة */
+[data-skipbtn].on{background:var(--accent)!important;color:var(--on-accent)!important;font-weight:700;animation:pl 1.2s 3}

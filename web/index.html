@@ -74,6 +74,11 @@
                 <button data-act="cycleSubs" data-subbtn hidden>💬 <span data-subname>الترجمة</span></button>
                 <button data-act="cycleFx">✨ الصورة: <span data-fxname>عادية</span></button>
               </div>
+              <div class="tv-row">
+                <button data-act="skipIntro" data-skipbtn>⏭ تخطي المقدمة</button>
+                <button data-act="toggleAutoSkip">🔁 تخطي تلقائي: <span data-autoskip>مطفي</span></button>
+                <button data-act="volDown">🔉</button><button data-act="mute">🔊 <span data-volname>100%</span></button><button data-act="volUp">🔊+</button>
+              </div>
             </div>
             <div class="tv-row" data-liveonly>
               <div class="stepper"><button data-step="crowd:-25">−</button><span>الجمهور<b data-crowdval>100%</b></span><button data-step="crowd:25">+</button></div>
@@ -108,6 +113,9 @@
           <button data-act="cycleAudio" data-audiobtn hidden>🔊 <span data-audioname>الصوت</span></button>
           <button data-act="cycleSubs" data-subbtn hidden>💬 <span data-subname>الترجمة</span></button>
           <button data-act="cycleFx">✨ الصورة: <span data-fxname>عادية</span></button>
+          <button data-act="skipIntro" data-skipbtn>⏭ تخطي المقدمة</button>
+          <button data-act="toggleAutoSkip">🔁 تخطي تلقائي: <span data-autoskip>مطفي</span></button>
+          <button data-act="volDown">🔉</button><button data-act="mute">🔊 <span data-volname>100%</span></button><button data-act="volUp">🔊+</button>
           <button data-act="toggleFs">⛶ ملء الشاشة</button>
         </div>
       </div>
@@ -151,6 +159,7 @@
         <div class="box" id="fxModes">
           <span class="pill">✨ الصورة:</span>
           <button class="sm" data-fx="0">عادية</button><button class="sm" data-fx="1">حدة خفيفة</button><button class="sm" data-fx="2">حدة قوية</button>
+          <button class="sm" data-fx="3">سينمائي</button><button class="sm" data-fx="4">ألوان حية</button><button class="sm" data-fx="5">تقليل التشويش</button>
         </div>
         <div class="box"><button class="sm" data-act="findBetter">🔎 دوّر بث أوضح لنفس المباراة</button></div>
         <div class="box" id="trackBox" hidden><select id="audioTrack"></select></div>

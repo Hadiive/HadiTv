@@ -175,11 +175,16 @@ class H(BaseHTTPRequestHandler):
             if act == "get_vod_categories":
                 return self.out(200, b'[{"category_id":"7","category_name":"Action Movies"}]', "application/json")
             if act == "get_vod_streams":
-                return self.out(200, json.dumps([{"stream_id": 201, "name": "Test Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"}]).encode(), "application/json")
+                return self.out(200, json.dumps([{"stream_id": 201, "name": "Test Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"},
+                                                   {"stream_id": 202, "name": "Night Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"}]).encode(), "application/json")
+            if act == "get_vod_info":
+                vid = q.get("vod_id", [""])[0]
+                info = {"genre": "Drama", "mpaa_rating": "R"} if vid == "202" else {"genre": "Action", "mpaa_rating": "PG-13"}
+                return self.out(200, json.dumps({"info": info, "movie_data": {"stream_id": int(vid or 0)}}).encode(), "application/json")
             if act == "get_series_categories":
-                return self.out(200, b'[{"category_id":"9","category_name":"Drama"}]', "application/json")
+                return self.out(200, b'[{"category_id":"9","category_name":"Drama"},{"category_id":"10","category_name":"+18 Series"}]', "application/json")
             if act == "get_series":
-                return self.out(200, json.dumps([{"series_id": 301, "name": "Test Series", "cover": "", "category_id": "9"}]).encode(), "application/json")
+                return self.out(200, json.dumps([{"series_id": 301, "name": "Test Series", "cover": "", "category_id": "9"}, {"series_id": 302, "name": "Hot Show", "cover": "", "category_id": "10"}]).encode(), "application/json")
             if act == "get_series_info":
                 eps = {"1": [{"id": "401", "episode_num": 1, "title": "Test Series (2024) - S01E01 - Pilot", "container_extension": "mp4", "info": {"duration_secs": 90, "duration": "00:01:30"}},
                              {"id": "402", "episode_num": 2, "title": "Test Series (2024) - S01E02", "container_extension": "mp4"}],
@@ -199,8 +204,10 @@ class H(BaseHTTPRequestHandler):
             lines = ["#EXTM3U"] + [f'#EXTINF:-1 tvg-name="XT {v}" group-title="M3U",XT {v}\n{base}/live/u/p/{k}.m3u8' for k, v in XT_CH.items()]
             lines.append(f'#EXTINF:-1 group-title="VOD",Some Movie\n{base}/movie/u/p/99.mp4')
             return self.out(200, "\n".join(lines).encode(), "audio/x-mpegurl")
-        if re.match(r"^/xtream/(movie|series)/u/p/\d+\.mp4$", p):
-            data = open(os.path.join(MEDIA, "movie.mp4"), "rb").read()
+        mm = re.match(r"^/xtream/(movie|series)/u/p/(\d+)\.mp4$", p)
+        if mm:
+            f = os.path.join(MEDIA, f"ep{mm.group(2)}.mp4")
+            data = open(f if os.path.exists(f) else os.path.join(MEDIA, "movie.mp4"), "rb").read()
             rng = self.headers.get("Range")
             if rng:
                 a, _, z = rng.replace("bytes=", "").partition("-")

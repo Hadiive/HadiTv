@@ -259,7 +259,7 @@ test("Xtream: الأفلام والمسلسلات ظاهرة وتشتغل، وا
   const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
   await sleep(3500);
   const secs = await p.$$eval(".side .secs .sec", e => e.map(x => x.textContent));
-  A(secs.length === 3 && /أفلام \(1\)/.test(secs[1]) && /مسلسلات \(1\)/.test(secs[2]), "الأقسام: " + secs.join(" | "));
+  A(secs.length === 3 && /أفلام \(2\)/.test(secs[1]) && /مسلسلات \(2\)/.test(secs[2]), "الأقسام: " + secs.join(" | "));
   A(await p.evaluate(() => channels.length) === 5, "القنوات المباشرة باقية");
   await p.click(".side .secs .sec:nth-child(2)"); await sleep(300);
   A((await p.textContent("#channels")).includes("Test Movie"), "الفيلم ظاهر");
@@ -340,6 +340,99 @@ test("مشغل المسلسلات بالريموت: تقديم بالأسهم، 
   A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
   await p.close2();
 });
+test("تخطي المقدمة: يتعلمها من حلقتين ويتخطاها بالثالثة تلقائي", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
+  await sleep(3500);
+  const playEp = async (season, idx) => {
+    await p.evaluate(s => openSeries(LIB.series[0], s), String(season)); await sleep(1200);
+    await p.evaluate(i => document.querySelectorAll("#episodeList .ep")[i].click(), idx);
+    await waitPlaying(p);
+  };
+  await playEp(1, 0); await sleep(42000);                       // الحلقة 1: المقدمة 8→33
+  A(await p.evaluate(() => !!JSON.parse(localStorage.getItem("hadi.intro:Test Series") || "null")), "حفظ بصمة الحلقة الأولى");
+  if (process.env.DBG) console.log("ep1", await p.evaluate(() => ({ n: INTRO.codes.length, base: INTRO.base, t: vA.currentTime, ref: (INTRO.prof || JSON.parse(localStorage.getItem("hadi.intro:Test Series") || "{}")).ref?.length })));
+  await playEp(1, 1);
+  for (let k = 0; k < 8; k++) { await sleep(5000); if (process.env.DBG) console.log("ep2", await p.evaluate(() => ({ n: INTRO.codes.length, base: INTRO.base, t: vA.currentTime, m: INTRO.match, lc: INTRO.lastCheck }))); }
+  const prof = await p.evaluate(() => JSON.parse(localStorage.getItem("hadi.intro:Test Series") || "{}"));
+  if (process.env.DBG) console.log("PROF", prof.introSec, prof.intro?.length);
+  A(prof.intro && prof.introSec >= 21 && prof.introSec <= 28, "تعلم المقدمة: طولها " + prof.introSec + "ث (الحقيقي 25)");
+  await p.evaluate(() => setAutoSkip(true));
+  await playEp(2, 0);                                           // الحلقة 3: المقدمة 12→37
+  let jumped = null, prevT = 0; const t0 = Date.now();
+  while (Date.now() - t0 < 35000) { await sleep(400); const t = await p.evaluate(() => vA.currentTime); if (t - prevT > 4) { jumped = (Date.now() - t0) / 1000; break; } prevT = t; }
+  A(jumped !== null && jumped < 24, `تخطى المقدمة لحاله بعد ${jumped}ث من بداية الحلقة (المقدمة تبدأ عند 12ث)`);
+  const now = await p.evaluate(() => vA.currentTime);
+  if (process.env.DBG) console.log("DET", await p.evaluate(() => INTRO.dbg));
+  A(now >= 35 && now <= 40, "وصل لنهاية المقدمة بالضبط تقريبًا: " + now.toFixed(1) + " (النهاية 37)");
+  A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
+  await p.close2();
+}, { long: true });
+test("الطلوع من الحلقة: يسأل، ويرجعك لحلقات المسلسل، ورجوع ثاني للقائمة", async (A) => {
+  const p = await open({ viewport: { width: 1920, height: 1080 }, query: "?tv=1", storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
+  await sleep(3500);
+  await p.evaluate(() => setSection("series")); await sleep(300);
+  await p.click("#tvGrid .tcard"); await sleep(1500);
+  await p.keyboard.press("Enter"); await waitPlaying(p);
+  await p.keyboard.press("Escape"); await sleep(300);   // يخفي الشريط
+  await p.keyboard.press("Escape"); await sleep(400);
+  A(await p.evaluate(() => !document.querySelector("#mAsk").hidden && document.querySelector("#askTitle").textContent.includes("متأكد")), "سألني: متأكد تبي تطلع؟");
+  A(await p.evaluate(() => vA.paused), "وقف الحلقة وهو يسأل");
+  await p.keyboard.press("Escape"); await sleep(400);
+  A(await p.evaluate(() => document.body.classList.contains("watching") && !vA.paused), "رجوع = كمّل المشاهدة");
+  for (let i = 0; i < 3 && await p.evaluate(() => document.querySelector("#mAsk").hidden); i++) { await p.keyboard.press("Escape"); await sleep(400); }
+  await p.click("#askYes"); await sleep(1500);
+  A(await p.evaluate(() => !document.body.classList.contains("watching") && !document.querySelector("#mSeries").hidden), "طلع لقائمة حلقات المسلسل");
+  await p.keyboard.press("Escape"); await sleep(400);
+  A(await p.evaluate(() => document.querySelector("#mSeries").hidden && !!document.activeElement.closest("#tvHome")), "رجوع ثاني = قائمة المسلسلات");
+  A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
+test("تحذير المحتوى للكبار قبل تشغيل الفيلم أو الحلقة", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
+  await sleep(3500);
+  const askOpen = () => p.evaluate(() => !document.querySelector("#mAsk").hidden);
+  await p.evaluate(() => playMain(LIB.movie.find(m => m.name === "Test Movie"))); await waitPlaying(p);
+  A(!(await askOpen()), "فيلم عادي (PG-13) يشتغل بدون تحذير");
+  await p.evaluate(() => playMain(LIB.movie.find(m => m.name === "Night Movie"))); await sleep(1500);
+  A(await askOpen() && (await p.evaluate(() => document.querySelector("#askText").textContent)).includes("R"), "فيلم R: طلع التحذير مع السبب");
+  A(await p.evaluate(() => document.activeElement.id === "askNo"), "المؤشر على رجوع (مو على شغّل)");
+  A(await p.evaluate(() => cur.name === "Test Movie"), "ما شغّل شي قبل الموافقة");
+  await p.click("#askNo"); await sleep(800);
+  A(await p.evaluate(() => cur.name === "Test Movie"), "رجوع = ما يشغّله");
+  await p.evaluate(() => playMain(LIB.movie.find(m => m.name === "Night Movie"))); await sleep(1500);
+  await p.click("#askYes"); await waitPlaying(p);
+  A(await p.evaluate(() => cur.name === "Night Movie"), "شغّل = يشتغل");
+  await p.evaluate(() => openSeries(LIB.series.find(s => s.name === "Hot Show"))); await sleep(1200);
+  await p.evaluate(() => document.querySelectorAll("#episodeList .ep")[0].click()); await sleep(1000);
+  A(await askOpen() && (await p.evaluate(() => document.querySelector("#askText").textContent)).includes("+18"), "مسلسل من قسم +18: تحذير قبل الحلقة");
+  await p.click("#askYes"); await waitPlaying(p);
+  await p.evaluate(() => playMain(nextEpisode(cur))); await sleep(1000);
+  A(!(await askOpen()) && await p.evaluate(() => cur.name.includes("الحلقة 2")), "الحلقة الجاية من نفس المسلسل ما يسأل مرة ثانية");
+  await p.evaluate(() => openSeries(LIB.series.find(s => s.name === "Test Series"))); await sleep(1200);
+  await p.evaluate(() => document.querySelectorAll("#episodeList .ep")[0].click()); await sleep(1000);
+  A(!(await askOpen()), "مسلسل عادي بدون تحذير");
+  A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
+  await p.close2();
+});
+test("الصوت وأوضاع الصورة الجديدة في مشغل الأفلام", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
+  await sleep(3500);
+  await p.evaluate(() => setSection("movie")); await sleep(300);
+  await p.click("#channels .ch"); await waitPlaying(p); await sleep(1500);
+  await p.click(".vodpc [data-act=volDown]"); await p.click(".vodpc [data-act=volDown]"); await sleep(300);
+  A(Math.abs(await p.evaluate(() => G.master.gain.value) - 0.8) < 0.02, "خفض الصوت 80%");
+  await p.click(".vodpc [data-act=mute]"); await sleep(300);
+  A(await p.evaluate(() => G.master.gain.value) < 0.01, "كتم");
+  await p.click(".vodpc [data-act=mute]"); await sleep(300);
+  A(Math.abs(await p.evaluate(() => G.master.gain.value) - 0.8) < 0.02, "رجع الصوت");
+  for (let i = 3; i <= 5; i++) {
+    const r = await p.evaluate(i => { setFx(i); const ok = fxDraw(); const gl = FX.gl, cv = document.querySelector("#fx"); const px = new Uint8Array(4); gl.readPixels(cv.width >> 1, cv.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ok, px: [...px], name: FX.names[i] }; }, i);
+    A(r.ok && r.px[0] + r.px[1] + r.px[2] > 20, `وضع ${r.name} يرسم الصورة: ${r.px.join(",")}`);
+  }
+  await p.evaluate(() => setFx(0));
+  A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
 test("ملف M3U فيه أفلام ومسلسلات: تنفرز في أقسامها", async (A) => {
   const list = [["Live 1", vod("S")], ["Movie A", FS + "/xtream/movie/u/p/201.mp4", "Movies"], ["Show S01E01", FS + "/xtream/series/u/p/401.mp4", "Shows"]];
   const p = await open({ list });
@@ -378,8 +471,11 @@ test("المزامنة ما تتلخبط مع مباراة ثانية", async (A
   const p = await open({ list: [["Main", vod("S")], ["OtherMatch", vod("C")]] });
   await play(p, 0); await waitPlaying(p);
   await p.evaluate(() => setComm(channels[1]));
-  await sleep(50000);
-  const diff = await p.evaluate(() => vB.currentTime - G.delayB.delayTime.value - vA.currentTime);
+  // نقيس التغيير عن الفرق اللي بدأ فيه (القناة الثانية طبيعي تبدأ متأخرة شوي)
+  await sleep(4000); const off = () => p.evaluate(() => vB.currentTime - G.delayB.delayTime.value - vA.currentTime);
+  const base = await off();
+  await sleep(46000);
+  const diff = (await off()) - base;
   A(Math.abs(diff) < 1.0, `ما سوى تعديل كبير غلط (الفرق ${diff.toFixed(2)})`);
   const st = await p.textContent("[data-synctext]");
   A(!st.includes("متزامن"), "ما ادعى إنه متزامن: " + st);
