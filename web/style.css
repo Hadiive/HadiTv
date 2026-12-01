@@ -210,3 +210,21 @@ body.tv .ep .et b{font-size:22px}
 body.tv .ep .et span{font-size:17px}
 body.tv .seasons .chip{font-size:20px;padding:10px 20px}
 body.tv .ep:focus{transform:scale(1.04)}
+
+/* ===== وضع الأفلام والمسلسلات ===== */
+body:not(.vod) [data-vodonly]{display:none!important}
+body.vod [data-liveonly]{display:none!important}
+.seekrow{display:flex;align-items:center;gap:12px;direction:ltr}
+.seekrow span{font-variant-numeric:tabular-nums;min-width:64px;text-align:center;font-size:14px}
+.seek{flex:1;position:relative;height:10px;padding:0;border-radius:6px;background:#ffffff30;overflow:visible}
+.seek .fill{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--accent)}
+.seek .knob{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#fff;box-shadow:0 0 8px #0008}
+.vodpc{padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+.vodpc .row{display:flex;gap:8px;flex-wrap:wrap}
+.vodpc .seekrow span{color:var(--muted)}
+.vodctl{display:flex;flex-direction:column;gap:18px}
+body.tv .seekrow span{font-size:22px;min-width:96px}
+body.tv .seek{height:14px}
+body.tv .seek:focus{outline:none;transform:none;box-shadow:0 0 0 4px var(--accent)}
+body.tv .seek:focus .knob{width:28px;height:28px;margin:-14px 0 0 -14px}
+.vodctl .tv-row,.vodpc .row{direction:ltr}

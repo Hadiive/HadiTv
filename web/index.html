@@ -62,7 +62,20 @@
             <span class="pill" data-syncpill hidden><span class="dot" data-syncdot></span><span data-synctext></span></span>
           </div>
           <div class="tv-bottom">
-            <div class="tv-row">
+            <!-- مشغل الأفلام والمسلسلات -->
+            <div class="vodctl" data-vodonly>
+              <div class="seekrow"><span data-tcur>0:00</span><button class="seek" data-seek><i class="fill" data-fill></i><i class="knob" data-knob></i></button><span data-tdur>0:00</span></div>
+              <div class="tv-row">
+                <button data-act="vodBack">⏪ 10</button>
+                <button data-act="vodToggle" data-playbtn>⏸ إيقاف</button>
+                <button data-act="vodFwd">10 ⏩</button>
+                <button data-act="nextEp" data-nextep hidden>⏭ الحلقة التالية</button>
+                <button data-act="cycleAudio" data-audiobtn hidden>🔊 <span data-audioname>الصوت</span></button>
+                <button data-act="cycleSubs" data-subbtn hidden>💬 <span data-subname>الترجمة</span></button>
+                <button data-act="cycleFx">✨ الصورة: <span data-fxname>عادية</span></button>
+              </div>
+            </div>
+            <div class="tv-row" data-liveonly>
               <div class="stepper"><button data-step="crowd:-25">−</button><span>الجمهور<b data-crowdval>100%</b></span><button data-step="crowd:25">+</button></div>
               <div class="stepper"><button data-step="comm:-25">−</button><span>المعلق<b data-commval>100%</b></span><button data-step="comm:25">+</button></div>
               <button data-act="pickComm">🎙 <span data-commname>المعلق: نفس القناة</span></button>
@@ -70,7 +83,7 @@
               <button data-act="cycleFx">✨ الصورة: <span data-fxname>عادية</span></button>
               <button data-act="findBetter">🔎 بث أوضح</button>
             </div>
-            <div class="tv-row">
+            <div class="tv-row" data-liveonly>
               <button data-act="replay">⟲ إعادة</button>
               <button data-act="live">● مباشر</button>
               <button data-act="preset:stadium">أجواء الملعب</button>
@@ -85,7 +98,20 @@
 
       <div class="hl" data-hl hidden><span class="lbl">⚡ اللقطات:</span></div>
 
-      <div class="bar">
+      <div class="vodpc" data-vodonly>
+        <div class="seekrow"><span data-tcur>0:00</span><button class="seek" data-seek><i class="fill" data-fill></i><i class="knob" data-knob></i></button><span data-tdur>0:00</span></div>
+        <div class="row">
+          <button data-act="vodBack">⏪ 10</button>
+          <button data-act="vodToggle" data-playbtn>⏸ إيقاف</button>
+          <button data-act="vodFwd">10 ⏩</button>
+          <button data-act="nextEp" data-nextep hidden>⏭ الحلقة التالية</button>
+          <button data-act="cycleAudio" data-audiobtn hidden>🔊 <span data-audioname>الصوت</span></button>
+          <button data-act="cycleSubs" data-subbtn hidden>💬 <span data-subname>الترجمة</span></button>
+          <button data-act="cycleFx">✨ الصورة: <span data-fxname>عادية</span></button>
+          <button data-act="toggleFs">⛶ ملء الشاشة</button>
+        </div>
+      </div>
+      <div class="bar" data-liveonly>
         <div class="box">
           <h4>صوت الجمهور <b data-crowdval>100%</b></h4>
           <input type="range" id="crowd" min="0" max="300" step="5" value="100">
@@ -106,8 +132,8 @@
           </div>
         </div>
       </div>
-      <button class="linkbtn" id="advToggle">⋯ خيارات أكثر</button>
-      <div class="adv" id="adv" hidden>
+      <button class="linkbtn" id="advToggle" data-liveonly>⋯ خيارات أكثر</button>
+      <div class="adv" id="adv" hidden data-liveonly>
         <div class="box">
           <button class="sm" data-act="preset:normal">عادي</button>
           <button class="sm" data-act="preset:stadium">أجواء الملعب</button>

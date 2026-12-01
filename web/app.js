@@ -197,14 +197,17 @@ async function openSeries(s) {
   const eps = (info && info.episodes) || {}, seasons = Object.keys(eps).sort((a, b) => a - b);
   if (!seasons.length) { $("#episodeList").innerHTML = '<div class="note">ما فيه حلقات</div>'; return; }
   const { server, u, p } = XT.vod;
+  const makeEp = (sn, e, i) => {
+    const num = +e.episode_num || (i + 1);
+    return { name: `${s.name} — الموسم ${sn} الحلقة ${num}`, logo: (e.info && e.info.movie_image) || s.logo, group: s.group, kind: "episode",
+      url: `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}`, ctx: { makeEp, eps, seasons, sn, i } };
+  };
   const show = sn => {
     $$("#seasonChips .chip").forEach(b => b.classList.toggle("on", b.dataset.s === sn));
     const box = $("#episodeList"); box.innerHTML = "";
     const pos = LS.get("pos", {});
     (eps[sn] || []).forEach((e, i) => {
-      const num = +e.episode_num || (i + 1);
-      const url = `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}`;
-      const ep = { name: `${s.name} — الموسم ${sn} الحلقة ${num}`, logo: (e.info && e.info.movie_image) || s.logo, group: s.group, kind: "episode", url };
+      const ep = makeEp(sn, e, i), num = +e.episode_num || (i + 1), url = ep.url;
       // عنوان الحلقة بدون اسم المسلسل وبدون S01E03 المكرر
       let title = String(e.title || "").replace(s.name, "").replace(/\(?\d{4}\)?/g, "").replace(/s\d+\s*e\d+/i, "").replace(/^[\s\-–—:|.]+|[\s\-–—:|.]+$/g, "");
       if (!title || /^(episode|ep|e)?\s*\d+$/i.test(title)) title = "";
@@ -237,6 +240,74 @@ vA.addEventListener("loadedmetadata", () => {
   if (t > 30 && t < vA.duration - nearEnd()) { vA.currentTime = t; toast("كمّلنا من وين وقفت"); }
 });
 setInterval(() => { const v = isVod(cur); $("#liveBadge").hidden = v; setAll("[data-live]", e => e.hidden = v); }, 1000);
+
+/* ---------- مشغل الأفلام والمسلسلات (تقديم / تأخير / الحلقة التالية) ---------- */
+function nextEpisode(c) {
+  const x = c && c.ctx; if (!x) return null;
+  const list = x.eps[x.sn] || [];
+  if (x.i + 1 < list.length) return x.makeEp(x.sn, list[x.i + 1], x.i + 1);
+  const k = x.seasons.indexOf(x.sn);
+  if (k >= 0 && k + 1 < x.seasons.length) { const ns = x.seasons[k + 1], l2 = x.eps[ns] || []; if (l2.length) return x.makeEp(ns, l2[0], 0); }
+  return null;
+}
+const fmtT = t => { if (!isFinite(t) || t < 0) t = 0; t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0"); };
+function vodSeek(d) {
+  if (!isVod(cur) || !isFinite(vA.duration)) return;
+  vA.currentTime = Math.max(0, Math.min(vA.duration - 1, vA.currentTime + d));
+  toast((d > 0 ? "⏩ " : "⏪ ") + Math.abs(d) + " ثانية — " + fmtT(vA.currentTime));
+  vodTick();
+}
+function vodToggle() { if (vA.paused) vA.play().catch(() => {}); else vA.pause(); vodTick(); }
+function vodTick() {
+  if (!isVod(cur)) return;
+  const d = vA.duration, f = isFinite(d) && d > 0 ? vA.currentTime / d * 100 : 0;
+  setAll("[data-fill]", e => e.style.width = f + "%"); setAll("[data-knob]", e => e.style.left = f + "%");
+  setAll("[data-tcur]", e => e.textContent = fmtT(vA.currentTime)); setAll("[data-tdur]", e => e.textContent = fmtT(d));
+  setAll("[data-playbtn]", e => e.textContent = vA.paused ? "▶ تشغيل" : "⏸ إيقاف");
+  const n = nextEpisode(cur); setAll("[data-nextep]", e => e.hidden = !n);
+  vodTracks();
+}
+setInterval(vodTick, 500);
+// مسارات الصوت والترجمة (لو البث فيه أكثر من مسار)
+function audioList() { const h = engines.A; return h && window.Hls && h instanceof Hls ? (h.audioTracks || []).map((t, i) => ({ name: t.name || t.lang || "مسار " + (i + 1), i })) : []; }
+function subList() {
+  const h = engines.A;
+  if (h && window.Hls && h instanceof Hls) return (h.subtitleTracks || []).map((t, i) => ({ name: t.name || t.lang || "ترجمة " + (i + 1), i }));
+  return [...(vA.textTracks || [])].filter(t => /subtitles|captions/.test(t.kind)).map((t, i) => ({ name: t.label || t.language || "ترجمة " + (i + 1), i }));
+}
+function vodTracks() {
+  const a = audioList(), sb = subList();
+  setAll("[data-audiobtn]", e => e.hidden = a.length < 2); setAll("[data-subbtn]", e => e.hidden = !sb.length);
+  const h = engines.A;
+  if (a.length > 1 && h) setAll("[data-audioname]", e => e.textContent = (a[h.audioTrack] || a[0]).name);
+  let curSub = -1;
+  if (h && window.Hls && h instanceof Hls) curSub = h.subtitleTrack; else [...(vA.textTracks || [])].forEach((t, i) => { if (t.mode === "showing") curSub = i; });
+  setAll("[data-subname]", e => e.textContent = curSub >= 0 && sb[curSub] ? sb[curSub].name : "الترجمة: مقفلة");
+}
+function cycleAudio() { const a = audioList(), h = engines.A; if (a.length < 2) return; h.audioTrack = (h.audioTrack + 1) % a.length; toast("الصوت: " + a[h.audioTrack].name); }
+function cycleSubs() {
+  const sb = subList(); if (!sb.length) return;
+  const h = engines.A;
+  if (h && window.Hls && h instanceof Hls) { h.subtitleTrack = h.subtitleTrack + 1 >= sb.length ? -1 : h.subtitleTrack + 1; h.subtitleDisplay = true;
+    toast(h.subtitleTrack < 0 ? "الترجمة: مقفلة" : "الترجمة: " + sb[h.subtitleTrack].name); return; }
+  const tt = [...vA.textTracks].filter(t => /subtitles|captions/.test(t.kind));
+  let i = tt.findIndex(t => t.mode === "showing"); tt.forEach(t => t.mode = "disabled"); i = i + 1 >= tt.length ? -1 : i + 1;
+  if (i >= 0) tt[i].mode = "showing"; toast(i < 0 ? "الترجمة: مقفلة" : "الترجمة: " + sb[i].name);
+}
+// نهاية الحلقة: الحلقة اللي بعدها تشتغل لحالها بعد 5 ثواني
+vA.addEventListener("ended", () => {
+  if (!isVod(cur)) return;
+  const n = nextEpisode(cur);
+  if (!n) { toast("خلصت 🎬"); return; }
+  const from = cur; toast("الحلقة التالية بعد 5 ثواني…");
+  setTimeout(() => { if (cur === from && vA.ended) playMain(n); }, 5000);
+});
+// الضغط على شريط الوقت (بالماوس)
+$$("[data-seek]").forEach(b => b.addEventListener("click", e => {
+  if (!isVod(cur) || !isFinite(vA.duration) || e.detail === 0) return;
+  const r = b.getBoundingClientRect(); vA.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vA.duration; vodTick();
+}));
 
 function refreshLists() {
   const seen = new Set(); groups = [];
@@ -425,6 +496,7 @@ function playMain(c, keepRecovery) {
   clearTimeout(WD.retryT); WD.gaveUp = false;
   WD.started = false; WD.startAt = Date.now(); WD.stuck = 0; WD.good = 0; WD.last = 0; WD.tried.add(c.url);
   cur = c; LS.set("last", c.url);
+  document.body.classList.toggle("vod", isVod(c)); applyMix();
   recents = [c.url, ...recents.filter(u => u !== c.url)].slice(0, 20); LS.set("recents", recents);
   setNow(c.name);
   centerMsg('<div class="spin"></div>');
@@ -689,18 +761,19 @@ function applyMix() {
   setAll("[data-commval]", e => e.textContent = mRaw + "%");
   LS.set("mix", [cRaw, mRaw]);
   if (!ctx) return;
-  const c = cRaw / 100 * MODES[mode].width, m = mRaw / 100, t = ctx.currentTime, k = 0.04;
+  const vod = isVod(cur);    // الأفلام والمسلسلات: صوت طبيعي بدون فصل جمهور/معلق
+  const c = vod ? 1 : cRaw / 100 * MODES[mode].width, m = vod ? 1 : mRaw / 100, t = ctx.currentTime, k = 0.04;
   G.sideA.gain.setTargetAtTime(c, t, k);
   G.midA.gain.setTargetAtTime(commCh ? 0 : m, t, k);
   G.midB.gain.setTargetAtTime(commCh ? m : 0, t, k);
   if (G.useSep) {
-    G.ambA.gain.setTargetAtTime(cRaw / 100 * MODES[mode].width, t, k);
-    const cl = 1 - Math.min(1, cRaw / 100);
+    G.ambA.gain.setTargetAtTime(c, t, k);
+    const cl = vod ? 0 : 1 - Math.min(1, cRaw / 100);
     G.dirA.gain.setTargetAtTime(commCh ? 0 : m * (1 - cl), t, k);
     G.dirAm.gain.setTargetAtTime(commCh ? 0 : m * cl, t, k);
     G.dirB.gain.setTargetAtTime(commCh ? m : 0, t, k);
     // كل ما نزّلت المعلق، الفصل يصير أشد
-    const crowdLow = 1 - Math.min(1, cRaw / 100), commLow = commCh ? 1 : 1 - Math.min(1, m);
+    const crowdLow = vod ? 0 : 1 - Math.min(1, cRaw / 100), commLow = vod ? 0 : commCh ? 1 : 1 - Math.min(1, m);
     G.sepA.parameters.get("hard").setTargetAtTime(Math.max(-1, Math.min(1, commLow - crowdLow)), t, k);
   }
 }
@@ -1086,7 +1159,7 @@ function renderFound(found, myH) {
 $("#findStop").onclick = () => { FIND.cancel = true; if (!FIND.busy) closeModals(); };
 // الجودة ضعيفة؟ نقترح البحث مرة وحدة لكل قناة
 setInterval(() => {
-  if (!cur || !WD.started || FIND.busy || commCh || modalOpen() || FIND.suggested.has(cur.url)) return;
+  if (!cur || isVod(cur) || !WD.started || FIND.busy || commCh || modalOpen() || FIND.suggested.has(cur.url)) return;
   if (Date.now() - WD.startedAt < 40000 || !vA.videoHeight || vA.videoHeight >= 720) return;
   if (!channels.some(c => c.url !== cur.url && SPORT.test(c.name + " " + c.group))) return;
   FIND.suggested.add(cur.url);
@@ -1135,7 +1208,7 @@ function addHighlight(t) {
   toast("⚡ لقطة حماسية انحفظت");
 }
 setInterval(() => {
-  if (!ctx || !cur || vA.paused || SY.filled < SY.rate * 2 || BR.on || SY.busy) return;
+  if (!ctx || !cur || isVod(cur) || vA.paused || SY.filled < SY.rate * 2 || BR.on || SY.busy) return;
   const N = Math.round(SY.rate), s = rms(lastN(0, N)), m = rms(lastN(2, N)), e = BR.stereo ? s : m;
   HL.hist.push(e); if (HL.hist.length > 90) HL.hist.shift();
   if (HL.hist.length < 12) return;
@@ -1156,6 +1229,7 @@ const BR = {
 };
 setInterval(() => {
   if (!ctx || !cur || vA.paused || SY.filled < SY.rate * 3 || SY.busy) return;
+  if (isVod(cur)) { if (BR.on) BR.set(false); return; }
   const N = Math.round(SY.rate * 3), s = rms(lastN(0, N)), m = rms(lastN(2, N));
   if (m < 1e-4) return;
   const r = s / m;
@@ -1239,6 +1313,9 @@ $("#saveSrc").onclick = async () => {
 const ACTS = {
   pickComm: () => openPick("comm"), search: () => openPick("search"), settings: () => openSettings(),
   findBetter: () => findBetter(),
+  vodBack: () => vodSeek(-10), vodFwd: () => vodSeek(10), vodToggle: () => vodToggle(),
+  nextEp: () => { const n = nextEpisode(cur); if (n) playMain(n); },
+  cycleAudio: () => cycleAudio(), cycleSubs: () => cycleSubs(), toggleFs: () => toggleFs(),
   cycleFx: () => { setFx((FX.level + 1) % 3); toast("الصورة: " + FX.names[FX.level]); },
   cycleMode: () => { const k = Object.keys(MODES); setMode(k[(k.indexOf(mode) + 1) % k.length]); toast("الصوت: " + MODES[mode].name); },
   replay, live: goLive, fav: () => cur && toggleFav(cur),
@@ -1267,7 +1344,10 @@ let ovT;
 const modalOpen = () => $$(".modal").some(m => !m.hidden);
 function showOv() {
   $("#tvOv").classList.add("show"); clearTimeout(ovT); ovT = setTimeout(hideOv, 7000);
-  if (!modalOpen() && !$("#tvOv").contains(document.activeElement)) { const f = $("#tvOv .tv-bottom button"); if (f) f.focus(); }
+  if (!modalOpen() && !$("#tvOv").contains(document.activeElement)) {
+    const f = isVod(cur) ? $("#tvOv [data-playbtn]") : $("#tvOv .tv-bottom > [data-liveonly] button");
+    if (f) f.focus();
+  }
 }
 function hideOv() { if (modalOpen()) { ovT = setTimeout(hideOv, 7000); return; } $("#tvOv").classList.remove("show"); if ($("#tvOv").contains(document.activeElement)) document.activeElement.blur(); }
 function ovShown() { return $("#tvOv").classList.contains("show"); }
@@ -1307,6 +1387,7 @@ function move(dir) {
   return false;
 }
 function zap(d) {
+  if (isVod(cur)) return;
   const list = visible.length ? visible : channels; if (!list.length) return;
   let i = cur ? list.findIndex(c => c.url === cur.url) : -1;
   i = (i + d + list.length) % list.length; playMain(list[i]); toast(list[i].name);
@@ -1348,6 +1429,12 @@ document.addEventListener("keydown", e => {
   if (inputNav(e)) { e.preventDefault(); return; }
   if (!isTV()) {
     if (tag === "INPUT" || tag === "SELECT") { if (k === "Escape") closeModals(); return; }
+    if (isVod(cur) && !modalOpen()) {
+      if (k === " ") { e.preventDefault(); vodToggle(); return; }
+      if (k === "ArrowRight") { e.preventDefault(); vodSeek(10); return; }
+      if (k === "ArrowLeft") { e.preventDefault(); vodSeek(-10); return; }
+      if (k === "ArrowUp" || k === "ArrowDown") return;
+    }
     if (k === "f" || k === "F") toggleFs();
     if (k === "r" || k === "R") replay();
     if (k === "l" || k === "L") goLive();
@@ -1358,6 +1445,17 @@ document.addEventListener("keydown", e => {
   const isBack = k === "Escape" || k === "GoBack" || k === "BrowserBack" || (k === "Backspace" && tag !== "INPUT");
   if (isBack) { e.preventDefault(); hadiBack(); return; }
   const watching = document.body.classList.contains("watching"), modal = $$(".modal").some(m => !m.hidden);
+  // الأفلام والمسلسلات: OK إيقاف/تشغيل، يمين ويسار تقديم وتأخير 10 ثواني
+  if (watching && !modal && isVod(cur)) {
+    const onSeek = document.activeElement && document.activeElement.hasAttribute("data-seek");
+    if (k === "MediaPlayPause" || (!ovShown() && (k === "Enter" || k === " "))) { e.preventDefault(); vodToggle(); showOv(); return; }
+    if (k === "MediaFastForward") { vodSeek(30); showOv(); return; }
+    if (k === "MediaRewind") { vodSeek(-30); showOv(); return; }
+    if ((k === "ArrowRight" || k === "ArrowLeft") && (!ovShown() || onSeek)) {
+      e.preventDefault(); vodSeek(k === "ArrowRight" ? 10 : -10); showOv(); const sk = $("#tvOv [data-seek]"); if (sk) sk.focus(); return;
+    }
+    if (!ovShown() && (k === "ArrowUp" || k === "ArrowDown")) { e.preventDefault(); showOv(); return; }
+  }
   if (watching && !modal && !ovShown()) {
     if (k === "ArrowUp" || k === "ChannelUp" || k === "PageUp") { e.preventDefault(); zap(-1); return; }
     if (k === "ArrowDown" || k === "ChannelDown" || k === "PageDown") { e.preventDefault(); zap(1); return; }
