@@ -57,6 +57,10 @@ public class MainActivity extends Activity {
                 return !"127.0.0.1".equals(u.getHost());   // ما نطلع من التطبيق
             }
         });
+        // نرسم الواجهة بعرض 1920 دايمًا (أغلب التلفزيونات تعرض الصفحة بعرض 960 فتطلع مكبّرة)
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        web.setInitialScale(Math.max(1, Math.round(Math.max(screenW, screenH) * 100f / 1920f)));
         setContentView(web);
         web.requestFocus();
         web.loadUrl("http://127.0.0.1:" + port + "/");

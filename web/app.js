@@ -1374,10 +1374,11 @@ document.addEventListener("keydown", e => {
 
 /* ================= البداية ================= */
 // تحديث جديد: ننسى طرق التشغيل المحفوظة عشان القنوات تتجرب من جديد بالمكتبات الجديدة
-const APP_VERSION = 5;
+const APP_VERSION = 8;
 if (LS.get("ver", 0) !== APP_VERSION) { LS.set("eng", {}); LS.set("ver", APP_VERSION); }
 buildSwatches();
 applyLook();
+setAll("[data-version]", e => e.textContent = `Hadi TV — نسخة ${APP_VERSION} · ${/HadiTV-TV/.test(navigator.userAgent) ? "تطبيق التلفزيون" : "نسخة المتصفح"}`);
 setFx(FX.level);
 setMode(mode);
 loadSource().then(() => { if (isTV()) refocus(); });
