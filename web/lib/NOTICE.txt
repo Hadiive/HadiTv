@@ -1,0 +1,2 @@
+mpegts.js 1.6.7 — https://github.com/xqq/mpegts.js — Apache License 2.0
+hls.js — https://github.com/video-dev/hls.js — Apache License 2.0 (يتحمل تلقائيًا)

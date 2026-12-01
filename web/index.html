@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hadi TV</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="lib/hls.min.js"></script>
+<script>window.Hls || document.write('<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"><\/script>')</script>
+<script src="lib/mpegts.js"></script>
+<script>window.mpegts || document.write('<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.6.7/dist/mpegts.js"><\/script>')</script>
+</head>
+<body data-theme="pitch" data-bg="lights">
+
+<!-- =================== واجهة البي سي =================== -->
+<div id="pcApp">
+  <header class="top">
+    <div class="logo">Hadi<span>TV</span></div>
+    <input class="search" id="search" type="search" placeholder="ابحث عن قناة…">
+    <div class="spacer"></div>
+    <button class="ghost" id="btnTvMode" title="واجهة التلفزيون">📺</button>
+    <button class="ghost" id="btnSettings">⚙︎ الإعدادات</button>
+  </header>
+  <main class="layout">
+    <aside class="side">
+      <div class="groups" id="groups"></div>
+      <div class="channels" id="channels"><div class="note">ما فيه قنوات للحين</div></div>
+    </aside>
+    <section class="stage" id="stage">
+      <!-- المشغل (يتنقل بين الواجهتين بالـ CSS) -->
+      <div class="player" id="playerBox">
+        <video id="vA" playsinline></video>
+        <div class="center-msg" id="centerMsg"><div><b>أهلًا في Hadi TV</b><br>أضف اشتراكك من ⚙︎ الإعدادات، بعدها اختر قناة.</div></div>
+        <div class="ov" id="ov">
+          <span class="live" id="liveBadge" title="ارجع للمباشر (L)">مباشر</span>
+          <div class="now" data-now>—</div>
+          <button class="sm" id="btnReplay" title="إعادة 10 ثواني (R)">⟲ 10ث</button>
+          <button class="sm" id="btnFs" title="ملء الشاشة (F)">⛶</button>
+        </div>
+
+        <!-- طبقة التحكم للتلفزيون -->
+        <div id="tvOv">
+          <div class="tv-top">
+            <span class="live" data-live>مباشر</span>
+            <div class="now" data-now>—</div>
+            <span data-break></span>
+            <div class="spacer"></div>
+            <span class="pill" data-syncpill hidden><span class="dot" data-syncdot></span><span data-synctext></span></span>
+          </div>
+          <div class="tv-bottom">
+            <div class="tv-row">
+              <div class="stepper"><button data-step="crowd:-25">−</button><span>الجمهور<b data-crowdval>100%</b></span><button data-step="crowd:25">+</button></div>
+              <div class="stepper"><button data-step="comm:-25">−</button><span>المعلق<b data-commval>100%</b></span><button data-step="comm:25">+</button></div>
+              <button data-act="pickComm">🎙 <span data-commname>المعلق: نفس القناة</span></button>
+              <button data-act="cycleMode">🔊 <span data-modename>ستيريو</span></button>
+            </div>
+            <div class="tv-row">
+              <button data-act="replay">⟲ إعادة</button>
+              <button data-act="live">● مباشر</button>
+              <button data-act="preset:stadium">أجواء الملعب</button>
+              <button data-act="preset:normal">عادي</button>
+              <button data-act="fav">★ مفضلة</button>
+              <button data-act="syncNow" data-needcomm hidden>زامن الآن</button>
+              <div class="hl" data-hl hidden><span class="lbl">⚡</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hl" data-hl hidden><span class="lbl">⚡ اللقطات:</span></div>
+
+      <div class="bar">
+        <div class="box">
+          <h4>صوت الجمهور <b data-crowdval>100%</b></h4>
+          <input type="range" id="crowd" min="0" max="300" step="5" value="100">
+        </div>
+        <div class="box">
+          <h4>صوت المعلق <b data-commval>100%</b></h4>
+          <input type="range" id="comm" min="0" max="200" step="5" value="100">
+        </div>
+        <div class="box">
+          <h4>المعلق من <span class="pill" data-syncpill hidden><span class="dot" data-syncdot></span><span data-synctext></span></span></h4>
+          <button class="pick" data-act="pickComm"><span data-commname>نفس القناة</span> ▾</button>
+        </div>
+        <div class="box">
+          <h4>الصوت <span data-break></span></h4>
+          <div class="modes" id="modes">
+            <button data-m="stereo">ستيريو</button><button data-m="surround">محيطي</button>
+            <button data-m="cinema">سينمائي</button><button data-m="night">ليلي</button>
+          </div>
+        </div>
+      </div>
+      <button class="linkbtn" id="advToggle">⋯ خيارات أكثر</button>
+      <div class="adv" id="adv" hidden>
+        <div class="box">
+          <button class="sm" data-act="preset:normal">عادي</button>
+          <button class="sm" data-act="preset:stadium">أجواء الملعب</button>
+          <button class="sm" data-act="preset:nocomm">بدون معلق</button>
+        </div>
+        <div class="box" data-needcomm hidden>
+          <label class="switch"><input type="checkbox" id="autoSync" checked> مزامنة تلقائية</label>
+          <button class="sm ghost" data-act="syncNow">زامن الآن</button>
+          <button class="sm ghost" data-act="nudgeLate">المعلق متأخر</button>
+          <button class="sm ghost" data-act="nudgeEarly">المعلق مستعجل</button>
+        </div>
+        <div class="box">
+          <label class="switch"><input type="checkbox" id="breakMode" checked> صوت أخف بين الشوطين</label>
+        </div>
+        <div class="box" id="trackBox" hidden><select id="audioTrack"></select></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- =================== واجهة التلفزيون =================== -->
+<div id="tvHome">
+  <div class="tv-head">
+    <div class="logo">Hadi<span>TV</span></div>
+    <div class="clock" id="clock"></div>
+    <div class="spacer"></div>
+    <button data-act="search">🔍 بحث</button>
+    <button data-act="settings">⚙︎ الإعدادات</button>
+  </div>
+  <div class="tv-body">
+    <nav class="tv-groups" id="tvGroups"></nav>
+    <div class="tv-grid" id="tvGrid"><div class="note">أضف اشتراكك من ⚙︎ الإعدادات</div></div>
+  </div>
+</div>
+
+<!-- مشغل مخفي لصوت المعلق من قناة ثانية -->
+<video id="vB" playsinline style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;bottom:0;left:0"></video>
+
+<!-- =================== الإعدادات =================== -->
+<div class="modal" id="mSettings" hidden>
+  <div class="card">
+    <div class="seg" id="setTabs">
+      <button data-st="src" class="on">الاشتراك</button>
+      <button data-st="look">الشكل</button>
+    </div>
+
+    <div class="pane" data-pane="src">
+      <div class="seg" id="srcTabs">
+        <button data-t="xtream" class="on">Xtream</button>
+        <button data-t="m3u">رابط M3U</button>
+        <button data-t="file">ملف</button>
+      </div>
+      <div class="pane" data-t="xtream">
+        <input id="xsServer" placeholder="السيرفر   مثال: http://example.com:8080" dir="ltr">
+        <input id="xsUser" placeholder="اسم المستخدم" dir="ltr">
+        <input id="xsPass" type="password" placeholder="كلمة المرور" dir="ltr">
+      </div>
+      <div class="pane" data-t="m3u" hidden><input id="m3uUrl" placeholder="http://…/playlist.m3u" dir="ltr"></div>
+      <div class="pane" data-t="file" hidden><input type="file" id="m3uFile" accept=".m3u,.m3u8,.txt"></div>
+      <div class="actions"><button class="primary" id="saveSrc">حفظ وتحميل</button><button class="ghost" data-close>إغلاق</button></div>
+      <p class="msg" id="srcMsg"></p>
+    </div>
+
+    <div class="pane" data-pane="look" hidden>
+      <div class="lbl2">الواجهة</div>
+      <div class="seg" id="uiSeg">
+        <button data-ui="auto">تلقائي</button><button data-ui="pc">بي سي</button><button data-ui="tv">تلفزيون</button>
+      </div>
+      <div class="lbl2">الألوان</div>
+      <div class="swatches" id="themeSw"></div>
+      <div class="lbl2">الخلفية</div>
+      <div class="swatches" id="bgSw"></div>
+      <div class="actions"><button class="ghost" data-close>تم</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- =================== اختيار قناة (المعلق / البحث) =================== -->
+<div class="modal" id="mPick" hidden>
+  <div class="card">
+    <h3 id="pickTitle">اختر قناة المعلق</h3>
+    <input id="pickSearch" type="search" placeholder="ابحث…">
+    <button class="ch" id="pickSame" data-same>↩︎ نفس القناة (المعلق الأصلي)</button>
+    <div class="plist" id="pickList"></div>
+    <div class="pane" id="radioRow" style="margin-top:10px;flex-direction:row">
+      <input id="radioUrl" placeholder="أو رابط إذاعة (راديو) للمعلق" dir="ltr">
+      <button class="ghost" id="radioGo">تشغيل</button>
+    </div>
+    <div class="actions"><button class="ghost" data-close>إغلاق</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

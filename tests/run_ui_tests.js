@@ -1,0 +1,511 @@
+// اختبارات Hadi TV الشاملة (Playwright + Chrome)
+// التشغيل: node run_ui_tests.js [فلتر]
+const { chromium } = require("playwright");
+const fs = require("fs");
+
+const APP = process.env.APP || "http://localhost:8765/";
+const FS = "http://127.0.0.1:9100";
+const SHOTS = process.env.SHOTS || "/tmp/shots";
+fs.mkdirSync(SHOTS, { recursive: true });
+const FILTER = process.argv[2] ? new RegExp(process.argv[2]) : null;
+const CONC = +(process.env.CONC || 4);
+let browser;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const uid = () => Math.random().toString(36).slice(2, 8);
+const live = (sess, mode, ch) => `${FS}/live/${sess}/${mode}/${ch}/index.m3u8`;
+const vod = ch => `${FS}/static/${ch}/vod.m3u8`;
+const ts = (sess, mode, ch) => `${FS}/tslive/${sess}/${mode}/${ch}`;
+const m3u = list => "#EXTM3U\n" + list.map(([n, u, g]) => `#EXTINF:-1 tvg-logo="" group-title="${g || "Sports"}",${n}\n${u}`).join("\n") + "\n";
+
+async function open({ list, tv, ua, viewport, storage, query = "" } = {}) {
+  const ctx = await browser.newContext({ viewport: viewport || { width: 1440, height: 900 }, userAgent: ua });
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on("pageerror", e => page.errors.push(e.message));
+  await page.route(/fonts\.googleapis|fonts\.gstatic|jsdelivr/, r => r.abort());
+  await page.goto(APP + query);
+  await page.evaluate(([list, tv, storage]) => {
+    localStorage.clear();
+    if (list) { localStorage.setItem("hadi.source", JSON.stringify({ type: "file" })); localStorage.setItem("hadi.fileText", JSON.stringify(list)); }
+    if (tv !== undefined) localStorage.setItem("hadi.ui", JSON.stringify(tv ? "tv" : "pc"));
+    for (const [k, v] of Object.entries(storage || {})) localStorage.setItem("hadi." + k, JSON.stringify(v));
+  }, [list ? m3u(list) : null, tv, storage]);
+  await page.reload();
+  await page.waitForTimeout(800);
+  page.close2 = () => ctx.close();
+  return page;
+}
+const play = (page, i) => page.evaluate(i => playMain(channels[i]), i);
+const state = page => page.evaluate(() => ({ t: vA.currentTime, paused: vA.paused, now: cur && cur.name, msg: document.querySelector("#centerMsg").textContent, toast: document.querySelector("#toast").textContent }));
+
+// يراقب التشغيل N ثانية: كم تقدم وأطول توقف
+async function watch(page, secs) {
+  let prev = (await state(page)).t, adv = 0, stuck = 0, maxStuck = 0, names = new Set();
+  for (let i = 0; i < secs; i++) {
+    await sleep(1000);
+    const s = await state(page); names.add(s.now);
+    const d = s.t - prev; prev = s.t;
+    if (d > 0.05 && d < 30) { adv += d; stuck = 0; } else if (d <= 0.05) { stuck++; maxStuck = Math.max(maxStuck, stuck); }
+  }
+  return { adv, maxStuck, names: [...names] };
+}
+async function waitPlaying(page, ms = 20000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) { const s = await state(page); if (s.t > 0.5 && !s.paused) return true; await sleep(300); }
+  return false;
+}
+
+const T = [];
+const test = (name, fn, opts = {}) => T.push({ name, fn, long: !!opts.long });
+
+/* =============== التشغيل والتعليق =============== */
+for (const [mode, minAdv, maxStuck] of [["ok", 37, 1], ["slow", 36, 2], ["flaky", 34, 3], ["drop", 30, 5]]) {
+  test(`تشغيل HLS مباشر — ${mode}`, async (A) => {
+    const s = uid(), p = await open({ list: [["Main", live(s, mode, "S")]] });
+    await play(p, 0);
+    A(await waitPlaying(p), "بدأ التشغيل");
+    A(await p.evaluate(() => !!(engines.A && engines.A.unload)), "يستخدم البث الموحد من السيرفر (mpegts)");
+    const w = await watch(p, 40);
+    A(w.adv >= minAdv, `تقدم ${w.adv.toFixed(1)}ث من 40 (المطلوب ≥ ${minAdv})`);
+    A(w.maxStuck <= maxStuck, `أطول توقف ${w.maxStuck}ث (المسموح ≤ ${maxStuck})`);
+    A(!(await state(p)).msg.includes("ما اشتغلت"), "ما طلعت رسالة خطأ");
+    A(!p.errors.length, "بدون أخطاء JS: " + p.errors.join(" | "));
+    await p.close2();
+  });
+}
+test("انقطاع السيرفر 8 ثواني (outage) ويرجع لحاله", async (A) => {
+  const s = uid(), p = await open({ list: [["Main", live(s, "outage", "S")]] });
+  await play(p, 0); A(await waitPlaying(p), "بدأ");
+  const w = await watch(p, 55);
+  A(w.adv >= 40, `تقدم ${w.adv.toFixed(1)}ث من 55`);
+  const end = await watch(p, 5);
+  A(end.adv >= 4, `يشتغل بعد الانقطاع (${end.adv.toFixed(1)}ث من 5)`);
+  A(!p.errors.length, "بدون أخطاء JS");
+  await p.close2();
+}, { long: true });
+test("البث يعلق نهائيًا → ينتقل للرابط الاحتياطي", async (A) => {
+  const s = uid(), p = await open({ list: [["beIN Sports 1 HD", live(s, "stall", "S")], ["Other", live(s, "ok", "C")], ["beIN Sports 1 FHD", live(s, "ok", "S")]] });
+  await play(p, 0); A(await waitPlaying(p), "بدأ");
+  let switched = false, t0 = Date.now();
+  while (Date.now() - t0 < 75000) { const st = await state(p); if (st.now === "beIN Sports 1 FHD") { switched = true; break; } await sleep(1000); }
+  A(switched, `انتقل للرابط الاحتياطي (بعد ${((Date.now() - t0) / 1000).toFixed(0)}ث)`);
+  A(await waitPlaying(p, 20000), "الاحتياطي اشتغل");
+  const w = await watch(p, 10);
+  A(w.adv >= 8, `الاحتياطي يمشي (${w.adv.toFixed(1)}ث من 10)`);
+  A(!w.names.includes("Other"), "ما راح لقناة غلط");
+  await p.close2();
+}, { long: true });
+test("رابط ميت → احتياطي فورًا", async (A) => {
+  const s = uid(), p = await open({ list: [["SSC 1 HD", live(s, "dead", "S")], ["SSC 1 HD Backup", live(s, "ok", "S")]] });
+  await play(p, 0);
+  let ok = false; for (let i = 0; i < 25 && !ok; i++) { await sleep(1000); ok = (await state(p)).now === "SSC 1 HD Backup"; }
+  A(ok, "انتقل للاحتياطي");
+  A(await waitPlaying(p), "اشتغل");
+  await p.close2();
+});
+test("رابط ميت بدون احتياطي → رسالة واضحة بدون تعليق للصفحة", async (A) => {
+  const s = uid(), p = await open({ list: [["Lonely", live(s, "dead", "S")], ["Ok", live(s, "ok", "C")]] });
+  await play(p, 0);
+  let msg = ""; for (let i = 0; i < 25; i++) { await sleep(1000); msg = (await state(p)).msg; if (msg.includes("ما اشتغلت")) break; }
+  A(msg.includes("ما اشتغلت"), "طلعت رسالة: " + msg);
+  await play(p, 1); A(await waitPlaying(p), "القناة الثانية تشتغل بعدها عادي");
+  await p.close2();
+});
+test("بث TS مستمر (mpegts) — طبيعي", async (A) => {
+  const s = uid(), p = await open({ list: [["TS Main", ts(s, "ok", "S")]] });
+  A(await p.evaluate(() => !!window.mpegts), "مكتبة mpegts محملة");
+  await play(p, 0); A(await waitPlaying(p, 25000), "بدأ");
+  const w = await watch(p, 40);
+  A(w.adv >= 36, `تقدم ${w.adv.toFixed(1)}ث من 40`);
+  A(w.maxStuck <= 2, `أطول توقف ${w.maxStuck}ث`);
+  A(!p.errors.length, "بدون أخطاء JS: " + p.errors.join(" | "));
+  await p.close2();
+});
+test("بث TS يعلق → احتياطي", async (A) => {
+  const s = uid(), p = await open({ list: [["Alkass 1 HD", ts(s, "stall", "S")], ["Alkass 1 FHD", ts(s, "ok", "S")]] });
+  await play(p, 0); A(await waitPlaying(p, 25000), "بدأ");
+  let ok = false, t0 = Date.now(); while (Date.now() - t0 < 80000 && !ok) { await sleep(1000); ok = (await state(p)).now === "Alkass 1 FHD"; }
+  A(ok, "انتقل للاحتياطي");
+  A(await waitPlaying(p, 25000), "اشتغل");
+  await p.close2();
+}, { long: true });
+test("تقليب سريع بين 15 قناة (ضغط)", async (A) => {
+  const s = uid(), list = []; for (let i = 0; i < 15; i++) list.push(["Ch" + i, i % 3 ? live(s + i, "ok", "S") : vod(i % 2 ? "C" : "S")]);
+  const p = await open({ list });
+  for (let i = 0; i < 15; i++) { await play(p, i); await sleep(350); }
+  A(await waitPlaying(p, 20000), "آخر قناة اشتغلت");
+  const st = await state(p); A(st.now === "Ch14", "القناة الحالية صحيحة: " + st.now);
+  A(!p.errors.length, "بدون أخطاء JS: " + p.errors.join(" | "));
+  await p.close2();
+});
+
+/* =============== Xtream =============== */
+test("Xtream: كلمة مرور غلط", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "WRONG" } } });
+  await sleep(2500);
+  const t = await p.textContent("#channels");
+  A(t.includes("غلط"), "رسالة واضحة: " + t.trim());
+  await p.close2();
+});
+test("Xtream: دخول + فئات + تشغيل", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS.replace("http://", "") + "/xtream/", user: "u", pass: "p" } } });
+  await sleep(2500);
+  const names = await p.evaluate(() => channels.map(c => c.name + "|" + c.group));
+  A(names.length === 5, "5 قنوات: " + names.join(", "));
+  A(names.includes("XT S|Sports") && names.includes("XT T|Tones"), "الفئات صحيحة");
+  await p.click("#channels .ch"); A(await waitPlaying(p), "اشتغلت");
+  await p.close2();
+});
+test("Xtream بدون HLS → يجرب .ts تلقائي", async (A) => {
+  const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u2", pass: "p" } } });
+  await sleep(2500);
+  await play(p, 0);
+  A(await waitPlaying(p, 30000), "اشتغلت عن طريق .ts");
+  await p.close2();
+});
+
+/* =============== المزامنة =============== */
+for (const [ch, d] of [["B0p4", 0.4], ["B3", 3], ["B12", 12], ["Bm2", -2], ["Bm8", -8]]) {
+  test(`مزامنة المعلق — فرق ${d}ث`, async (A) => {
+    const p = await open({ list: [["Main", vod("S")], ["Comm", vod(ch)]] });
+    await play(p, 0); A(await waitPlaying(p), "بدأ");
+    await p.evaluate(() => setComm(channels[1]));
+    let ok = false; const t0 = Date.now();
+    while (Date.now() - t0 < 75000) { await sleep(1000); ok = await p.evaluate(() => SY.ok && !SY.busy); if (ok) break; }
+    const took = ((Date.now() - t0) / 1000).toFixed(0);
+    A(ok, `تزامن خلال ${took}ث`);
+    await sleep(1500);
+    const diff = await p.evaluate(() => vB.currentTime - G.delayB.delayTime.value - vA.currentTime);
+    A(Math.abs(diff - d) < 0.15, `الفرق الحقيقي بعد المزامنة ${diff.toFixed(3)} (المطلوب ${d} ± 0.15)`);
+    const status = await p.textContent("[data-synctext]");
+    A(status.includes("متزامن"), "الحالة: " + status);
+    await p.close2();
+  }, { long: true });
+}
+test("المزامنة ما تتلخبط مع مباراة ثانية", async (A) => {
+  const p = await open({ list: [["Main", vod("S")], ["OtherMatch", vod("C")]] });
+  await play(p, 0); await waitPlaying(p);
+  await p.evaluate(() => setComm(channels[1]));
+  await sleep(50000);
+  const diff = await p.evaluate(() => vB.currentTime - G.delayB.delayTime.value - vA.currentTime);
+  A(Math.abs(diff) < 1.0, `ما سوى تعديل كبير غلط (الفرق ${diff.toFixed(2)})`);
+  const st = await p.textContent("[data-synctext]");
+  A(!st.includes("متزامن"), "ما ادعى إنه متزامن: " + st);
+  await p.close2();
+}, { long: true });
+test("مزامنة قنوات مونو (فرق 2ث)", async (A) => {
+  const p = await open({ list: [["Mono", vod("M")], ["Mono2", vod("MB2")]] });
+  await play(p, 0); await waitPlaying(p);
+  await p.evaluate(() => setComm(channels[1]));
+  let ok = false; for (let i = 0; i < 70 && !ok; i++) { await sleep(1000); ok = await p.evaluate(() => SY.ok && !SY.busy); }
+  A(ok, "تزامن");
+  await sleep(1500);
+  const diff = await p.evaluate(() => vB.currentTime - G.delayB.delayTime.value - vA.currentTime);
+  A(Math.abs(diff - 2) < 0.2, `الفرق ${diff.toFixed(3)} (المطلوب 2 ± 0.2)`);
+  await p.close2();
+}, { long: true });
+test("مزامنة على بث مباشر + تبقى ثابتة 90 ثانية", async (A) => {
+  const s = uid(), p = await open({ list: [["Main", live(s, "ok", "S")], ["Comm", live(s, "ok", "B3")]] });
+  await play(p, 0); await waitPlaying(p);
+  await p.evaluate(() => setComm(channels[1]));
+  let ok = false; for (let i = 0; i < 80 && !ok; i++) { await sleep(1000); ok = await p.evaluate(() => SY.ok && !SY.busy); }
+  A(ok, "تزامن");
+  await sleep(90000);
+  // فحص مستقل: نقيس الفرق الحالي من الصوت مباشرة
+  const r = await p.evaluate(() => { const m = measure(); return m && { lag: m.lag, conf: m.conf }; });
+  A(r && Math.abs(r.lag) < 0.12 && r.conf > 7, "الفرق بعد 90ث: " + JSON.stringify(r));
+  const w = await watch(p, 5); A(w.adv >= 4, "لا زال يشتغل");
+  await p.close2();
+}, { long: true });
+
+/* =============== الصوت =============== */
+async function spectrum(p) {
+  return p.evaluate(async () => {
+    if (!window.__an) {
+      const sp = ctx.createChannelSplitter(2), aL = ctx.createAnalyser(), aR = ctx.createAnalyser(), side = ctx.createAnalyser();
+      [aL, aR, side].forEach(a => { a.fftSize = 8192; a.smoothingTimeConstant = 0; });
+      const gL = ctx.createGain(), gR = ctx.createGain(); gR.gain.value = -1;
+      G.breakG.connect(sp); sp.connect(aL, 0); sp.connect(aR, 1); sp.connect(gL, 0); sp.connect(gR, 1); gL.connect(side); gR.connect(side);
+      window.__an = { aL, aR, side };
+    }
+    const { aL, side } = window.__an, bin = f => Math.round(f / (ctx.sampleRate / 8192));
+    const acc = { f1000: 0, f1500: 0, side: 0, all: 0 }, N = 20, buf = new Float32Array(4096), tbuf = new Float32Array(8192);
+    for (let i = 0; i < N; i++) {
+      aL.getFloatFrequencyData(buf);
+      const pk = f => { let m = -200; for (let k = bin(f) - 2; k <= bin(f) + 2; k++) m = Math.max(m, buf[k]); return m; };
+      acc.f1000 += pk(1000) / N; acc.f1500 += pk(1500) / N;
+      side.getFloatTimeDomainData(tbuf); let s = 0; for (const v of tbuf) s += v * v; acc.side += Math.sqrt(s / tbuf.length) / N;
+      aL.getFloatTimeDomainData(tbuf); s = 0; for (const v of tbuf) s += v * v; acc.all += Math.sqrt(s / tbuf.length) / N;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return acc;
+  });
+}
+const db = x => 20 * Math.log10(Math.max(x, 1e-9));
+test("فصل الصوت: خفض المعلق والجمهور يشتغل فعليًا", async (A) => {
+  const p = await open({ list: [["Tone", vod("T")], ["ToneB", vod("TB")]] });
+  await play(p, 0); await waitPlaying(p); await sleep(2000);
+  const base = await spectrum(p);
+  await p.evaluate(() => { document.querySelector("#comm").value = 0; applyMix(); }); await sleep(1200);
+  const noComm = await spectrum(p);
+  A(base.f1000 - noComm.f1000 >= 20, `المعلق نزل ${(base.f1000 - noComm.f1000).toFixed(1)} dB (المطلوب ≥ 20)`);
+  A(db(noComm.side) - db(base.side) > -2, "صوت الجمهور باقي");
+  await p.evaluate(() => { document.querySelector("#comm").value = 100; document.querySelector("#crowd").value = 0; applyMix(); }); await sleep(1200);
+  const noCrowd = await spectrum(p);
+  A(db(base.side) - db(noCrowd.side) >= 20, `الجمهور نزل ${(db(base.side) - db(noCrowd.side)).toFixed(1)} dB (المطلوب ≥ 20)`);
+  A(noCrowd.f1000 >= base.f1000 - 3, `المعلق ما نقص (${base.f1000.toFixed(1)} → ${noCrowd.f1000.toFixed(1)} dB)`);
+  await p.evaluate(() => { document.querySelector("#crowd").value = 300; applyMix(); }); await sleep(1200);
+  const loud = await spectrum(p);
+  A(db(loud.side) - db(base.side) >= 6, `رفع الجمهور زاد ${(db(loud.side) - db(base.side)).toFixed(1)} dB`);
+  A(loud.all < 1.0, "ما فيه تشويه/clipping");
+  await p.close2();
+});
+test("تبديل المعلق: صوت معلق القناة الثانية بدل الأول", async (A) => {
+  const p = await open({ list: [["Tone", vod("T")], ["ToneB", vod("TB")]] });
+  await play(p, 0); await waitPlaying(p); await sleep(1500);
+  const before = await spectrum(p);
+  await p.evaluate(() => setComm(channels[1])); await sleep(4000);
+  const after = await spectrum(p);
+  A(before.f1000 - after.f1000 >= 20, `معلق القناة الأولى راح (${(before.f1000 - after.f1000).toFixed(1)} dB)`);
+  A(after.f1500 - before.f1500 >= 20, `معلق القناة الثانية موجود (+${(after.f1500 - before.f1500).toFixed(1)} dB)`);
+  await p.evaluate(() => setComm(null)); await sleep(2000);
+  const back = await spectrum(p);
+  A(back.f1000 >= before.f1000 - 3 && back.f1500 <= after.f1500 - 25, `الرجوع لنفس القناة رجع المعلق الأصلي (1000Hz: ${before.f1000.toFixed(1)} → ${back.f1000.toFixed(1)}، 1500Hz: ${before.f1500.toFixed(1)} → ${back.f1500.toFixed(1)})`);
+  await p.close2();
+});
+test("أوضاع الصوت الأربعة بدون أخطاء ولا clipping", async (A) => {
+  const p = await open({ list: [["Main", vod("S")]] });
+  await play(p, 0); await waitPlaying(p);
+  for (const m of ["surround", "cinema", "night", "stereo"]) {
+    await p.click(`#modes button[data-m=${m}]`); await sleep(1200);
+    const s = await spectrum(p);
+    A(s.all > 0.005 && s.all < 1.0, `${m}: مستوى ${s.all.toFixed(3)}`);
+  }
+  A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
+test("الاستراحة: الصوت يخف ويرجع + لقطة الهدف", async (A) => {
+  const p = await open({ list: [["Main", vod("S")]] });
+  await play(p, 0); await waitPlaying(p);
+  let hlAt = null, brOn = null, brOff = null; const t0 = Date.now();
+  while (Date.now() - t0 < 235000) {
+    await sleep(1000);
+    const st = await p.evaluate(() => ({ t: vA.currentTime, hl: document.querySelectorAll(".stage > [data-hl] button").length, br: BR.on, g: G.breakG.gain.value }));
+    if (st.hl && hlAt === null) hlAt = st.t;
+    if (st.br && brOn === null) brOn = st.t;
+    if (brOn !== null && !st.br && brOff === null) brOff = st.t;
+    if (st.t > 225) break;
+  }
+  A(hlAt !== null && hlAt >= 40 && hlAt <= 52, `لقطة الهدف (40ث) انحفظت عند ${hlAt && hlAt.toFixed(1)}ث`);
+  const nHl = await p.evaluate(() => document.querySelectorAll(".stage > [data-hl] button").length);
+  A(nHl <= 3, `ما فيه لقطات وهمية كثير (${nHl})`);
+  A(brOn !== null && brOn >= 130 && brOn <= 155, `خفض الصوت بدأ عند ${brOn && brOn.toFixed(0)}ث (الاستراحة تبدأ 130)`);
+  A(brOff !== null && brOff >= 210 && brOff <= 222, `رجع الصوت عند ${brOff && brOff.toFixed(0)}ث (المباراة ترجع 210)`);
+  // زر اللقطة يرجع للوقت الصحيح
+  await p.click(".stage > [data-hl] button"); await sleep(800);
+  const t = await p.evaluate(() => vA.currentTime);
+  A(Math.abs(t - (hlAt - 14)) < 3, `زر اللقطة رجع لـ ${t.toFixed(1)}ث`);
+  await p.close2();
+}, { long: true });
+test("إعادة 10 ثواني والرجوع للمباشر (TS)", async (A) => {
+  const s = uid(), p = await open({ list: [["Main", ts(s, "ok", "S")]] });
+  await play(p, 0); await waitPlaying(p); await sleep(15000);
+  const t1 = await p.evaluate(() => vA.currentTime);
+  await p.click("#btnReplay"); await sleep(1500);
+  const t2 = await p.evaluate(() => vA.currentTime);
+  A(t1 - t2 > 7 && t1 - t2 < 12, `رجع ${(t1 - t2).toFixed(1)}ث`);
+  A(await waitPlaying(p), "كمل تشغيل بعد الإعادة");
+  await p.evaluate(() => goLive()); await sleep(1500);
+  const b = await p.evaluate(() => behindLive());
+  A(b < 4, `رجع للمباشر (متأخر ${b.toFixed(1)}ث)`);
+  await p.close2();
+});
+test("إعادة 10 ثواني على بث HLS مباشر", async (A) => {
+  const s = uid(), p = await open({ list: [["Main", live(s, "ok", "S")]] });
+  await play(p, 0); await waitPlaying(p); await sleep(15000);
+  const t1 = await p.evaluate(() => vA.currentTime);
+  await p.click("#btnReplay"); await sleep(1500);
+  const t2 = await p.evaluate(() => vA.currentTime);
+  A(t1 - t2 > 7 && t1 - t2 < 12, `رجع ${(t1 - t2).toFixed(1)}ث`);
+  A(await waitPlaying(p), "كمل تشغيل بعد الإعادة");
+  await p.click("#liveBadge"); await sleep(1500);
+  const b = await p.evaluate(() => behindLive());
+  A(b < 4, `رجع للمباشر (متأخر ${b.toFixed(1)}ث)`);
+  await p.close2();
+});
+test("الإعادة على بث ما يدعمها → رسالة بدون ما يخرب", async (A) => {
+  const s = uid(), p = await open({ list: [["Main", live(s, "ok", "S")]], storage: {} });
+  await p.evaluate(() => { window.mpegts = undefined; });
+  await play(p, 0); await waitPlaying(p); await sleep(6000);
+  const native = await p.evaluate(() => !engines.A);
+  if (native) {
+    await p.click("#btnReplay"); await sleep(300);
+    A((await state(p)).toast.includes("ما تدعم"), "طلعت رسالة واضحة");
+  } else A(true, "يستخدم hls.js (الإعادة مدعومة)");
+  const w = await watch(p, 5); A(w.adv >= 4, "كمل تشغيل عادي");
+  await p.close2();
+});
+
+/* =============== الواجهات =============== */
+test("واجهة البي سي: القائمة، البحث، المفضلة، الحفظ", async (A) => {
+  const list = [["beIN 1 HD", vod("S"), "beIN"], ["beIN 2 HD", vod("C"), "beIN"], ["SSC 1", vod("T"), "SSC"], ["قناة, بفاصلة", vod("M"), "عربي"]];
+  const p = await open({ list, tv: false });
+  A((await p.$$("#channels .ch")).length === 4, "4 قنوات ظاهرة");
+  A((await p.textContent("#channels")).includes("قناة, بفاصلة"), "اسم فيه فاصلة انقرا صح");
+  await p.fill("#search", "ssc"); await sleep(200);
+  A((await p.$$("#channels .ch")).length === 1, "البحث يشتغل");
+  await p.fill("#search", ""); await sleep(200);
+  await p.click("#groups .chip:has-text('beIN')");
+  A((await p.$$("#channels .ch")).length === 2, "فلتر المجموعة");
+  await p.click("#channels .ch .star");
+  await p.click("#comm"); await p.evaluate(() => { document.querySelector("#crowd").value = 200; applyMix(); });
+  await p.click("#modes button[data-m=cinema]");
+  await p.reload(); await sleep(1200);
+  await p.click("#groups .chip:has-text('المفضلة')");
+  A((await p.$$("#channels .ch")).length === 1, "المفضلة انحفظت بعد إعادة التحميل");
+  A((await p.textContent("[data-crowdval]")) === "200%", "مستوى الجمهور انحفظ");
+  A(await p.evaluate(() => mode === "cinema"), "وضع الصوت انحفظ");
+  await p.screenshot({ path: SHOTS + "/pc_home.png" });
+  await p.click("#channels .ch"); await waitPlaying(p); await sleep(1500);
+  await p.screenshot({ path: SHOTS + "/pc_playing.png" });
+  A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
+test("الثيمات والخلفيات تتغير وتنحفظ", async (A) => {
+  const p = await open({ list: [["A", vod("S")], ["B", vod("C")]], tv: false });
+  const seen = new Set();
+  await p.click("#btnSettings"); await p.click("#setTabs button[data-st=look]");
+  for (const th of ["pitch", "royal", "maroon", "gold", "purple", "light"]) {
+    await p.click(`#themeSw .sw[data-v=${th}]`); await sleep(150);
+    const bg = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    seen.add(bg);
+    A(await p.evaluate(t => document.body.dataset.theme === t, th), "الثيم " + th);
+  }
+  A(seen.size === 6, `6 ألوان مختلفة فعليًا (${seen.size})`);
+  for (const bg of ["pitch", "glass", "night", "none", "lights"]) {
+    await p.click(`#bgSw .sw[data-v=${bg}]`); await sleep(100);
+    A(await p.evaluate(b => document.body.dataset.bg === b, bg), "الخلفية " + bg);
+  }
+  await p.click(`#themeSw .sw[data-v=royal]`); await p.click(`#bgSw .sw[data-v=pitch]`);
+  await p.reload(); await sleep(800);
+  A(await p.evaluate(() => document.body.dataset.theme === "royal" && document.body.dataset.bg === "pitch"), "انحفظت بعد إعادة التحميل");
+  for (const [th, bg] of [["royal", "pitch"], ["gold", "lights"], ["light", "glass"], ["maroon", "night"]]) {
+    await p.evaluate(([t, b]) => { localStorage.setItem("hadi.theme", JSON.stringify(t)); localStorage.setItem("hadi.bg", JSON.stringify(b)); applyLook(); }, [th, bg]);
+    await sleep(200); await p.screenshot({ path: `${SHOTS}/pc_theme_${th}.png` });
+  }
+  await p.close2();
+});
+test("واجهة التلفزيون بالريموت فقط (بدون ماوس)", async (A) => {
+  const list = [["beIN 1", vod("S"), "beIN"], ["beIN 2", vod("C"), "beIN"], ["beIN 3", vod("M"), "beIN"], ["SSC 1", vod("T"), "SSC"], ["SSC 2", vod("TB"), "SSC"]];
+  const p = await open({ list, viewport: { width: 1920, height: 1080 }, query: "?tv=1" });
+  const key = async (k, n = 1) => { for (let i = 0; i < n; i++) { await p.keyboard.press(k); await sleep(250); } };
+  const focused = () => p.evaluate(() => { const e = document.activeElement; return { cls: e.className, text: e.textContent.trim().slice(0, 30), inHome: !!e.closest("#tvHome"), inOv: !!e.closest("#tvOv"), inModal: !!e.closest(".modal") }; });
+  A(await p.evaluate(() => document.body.classList.contains("tv")), "وضع التلفزيون مفعل");
+  await sleep(500);
+  let f = await focused(); A(f.cls.includes("tcard"), "التركيز على أول قناة: " + f.text);
+  await p.screenshot({ path: SHOTS + "/tv_home.png" });
+  await key("ArrowLeft"); f = await focused(); A(f.cls.includes("tcard") && f.text.includes("beIN 2"), "يسار ← القناة الثانية: " + f.text);
+  await key("ArrowRight", 3); f = await focused(); A(f.inHome && !f.cls.includes("tcard"), "يمين ← قائمة المجموعات: " + f.text);
+  for (let i = 0; i < 6 && !(f = await focused()).text.includes("beIN"); i++) await key("ArrowDown");
+  await sleep(500); f = await focused();
+  A(f.text.includes("beIN"), "وصلت لمجموعة beIN بالأسهم: " + f.text);
+  A((await p.$$("#tvGrid .tcard")).length === 3, "الشبكة عرضت قنوات المجموعة");
+  await key("ArrowDown"); await sleep(500);
+  A((await p.$$("#tvGrid .tcard")).length === 2, "مجموعة SSC");
+  await key("ArrowLeft"); f = await focused(); A(f.cls.includes("tcard"), "رجع للقنوات");
+  await key("Enter"); A(await waitPlaying(p), "اشتغلت القناة بالـ OK");
+  A(await p.evaluate(() => document.body.classList.contains("watching")), "صار ملء الشاشة");
+  f = await focused(); A(f.inOv, "شريط التحكم ظاهر ومركز عليه");
+  A(await p.evaluate(() => vA.getBoundingClientRect().width >= 1900 && vA.getBoundingClientRect().height >= 1000), "الفيديو ظاهر ملء الشاشة");
+  await p.screenshot({ path: SHOTS + "/tv_overlay.png" });
+  const crowd0 = await p.evaluate(() => +document.querySelector("#crowd").value);
+  await p.evaluate(() => document.querySelector('#tvOv [data-step="crowd:25"]').focus());
+  await key("Enter");
+  A(await p.evaluate(() => +document.querySelector("#crowd").value) === crowd0 + 25, "زر + للجمهور يشتغل بالريموت");
+  // اختيار المعلق بالريموت
+  await p.evaluate(() => document.querySelector('#tvOv [data-act="pickComm"]').focus()); await key("Enter"); await sleep(300);
+  f = await focused(); A(f.inModal, "نافذة المعلق انفتحت ومركز عليها");
+  await key("ArrowDown", 2); await key("Enter"); await sleep(500);
+  A(await p.evaluate(() => !!commCh), "تم اختيار قناة للمعلق: " + await p.evaluate(() => commCh && commCh.name));
+  await key("Escape"); await sleep(300);
+  A(!(await p.evaluate(() => document.querySelector("#tvOv").classList.contains("show"))), "رجوع ← يخفي الشريط");
+  const n1 = await p.evaluate(() => cur.name); await key("ArrowDown"); await sleep(600);
+  const n2 = await p.evaluate(() => cur.name); A(n1 !== n2, `سهم تحت يقلب القناة (${n1} → ${n2})`);
+  await key("ArrowUp"); await sleep(600); A(await p.evaluate(() => cur.name) === n1, "سهم فوق يرجع");
+  await key("Escape"); await sleep(400);
+  A(!(await p.evaluate(() => document.body.classList.contains("watching"))), "رجوع ← الرئيسية");
+  A(await p.evaluate(() => vA.paused), "وقف البث لما رجعنا");
+  f = await focused(); A(f.cls.includes("tcard"), "التركيز رجع على القنوات");
+  await key("ArrowUp", 2); f = await focused(); A(f.text.includes("الإعدادات") || f.text.includes("بحث"), "فوق ← أزرار الأعلى: " + f.text);
+  await p.evaluate(() => document.querySelector('#tvHome [data-act="settings"]').focus()); await key("Enter"); await sleep(300);
+  A(await p.evaluate(() => !document.querySelector("#mSettings").hidden), "الإعدادات انفتحت");
+  await p.screenshot({ path: SHOTS + "/tv_settings.png" });
+  await key("Escape"); A(await p.evaluate(() => document.querySelector("#mSettings").hidden), "رجوع يسكر الإعدادات");
+  A(await p.evaluate(() => hadiBack() === false), "زر الرجوع بالرئيسية يطلع من التطبيق");
+  A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
+  await p.close2();
+});
+test("التعرف التلقائي على التلفزيون (User-Agent)", async (A) => {
+  const ua = "Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2 Build/STT1.211025.001.Z4; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36 HadiTV-TV";
+  const p = await open({ list: [["A", vod("S")]], ua, viewport: { width: 1280, height: 720 } });
+  A(await p.evaluate(() => document.body.classList.contains("tv")), "تلفزيون");
+  await p.screenshot({ path: SHOTS + "/tv_720p.png" });
+  await p.close2();
+  const q = await open({ list: [["A", vod("S")]] });
+  A(await q.evaluate(() => !document.body.classList.contains("tv")), "البي سي يبقى بي سي");
+  await q.close2();
+});
+for (const [w, h, tv] of [[1366, 768, false], [1920, 1080, false], [1280, 720, true], [1920, 1080, true], [3840, 2160, true]]) {
+  test(`مقاس الشاشة ${w}×${h} ${tv ? "تلفزيون" : "بي سي"}`, async (A) => {
+    const list = []; for (let i = 0; i < 40; i++) list.push(["قناة رياضية طويلة الاسم جدا " + i, vod("S"), "G" + (i % 6)]);
+    const p = await open({ list, tv, viewport: { width: w, height: h } });
+    await sleep(500);
+    const r = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }));
+    A(r.sw <= r.iw + 1, `ما فيه سحب أفقي (${r.sw} ≤ ${r.iw})`);
+    if (!tv) {
+      await play(p, 0); await waitPlaying(p);
+      const vis = await p.evaluate(() => { const b = document.querySelector(".bar").getBoundingClientRect(); return b.bottom <= innerHeight + 2; });
+      A(vis, "أزرار الصوت ظاهرة بدون سكرول");
+    } else {
+      const c = await p.evaluate(() => document.querySelectorAll("#tvGrid .tcard").length);
+      A(c >= 6, `كروت القنوات ظاهرة (${c})`);
+    }
+    await p.screenshot({ path: `${SHOTS}/size_${w}x${h}_${tv ? "tv" : "pc"}.png` });
+    await p.close2();
+  });
+}
+test("تشغيل طويل 3 دقائق بدون تعليق (بث مباشر + معلق ثاني)", async (A) => {
+  const s = uid(), p = await open({ list: [["Main", live(s, "slow", "S")], ["Comm", live(s, "flaky", "B3")]] });
+  await play(p, 0); await waitPlaying(p);
+  await p.evaluate(() => setComm(channels[1]));
+  const w = await watch(p, 180);
+  A(w.adv >= 165, `تقدم ${w.adv.toFixed(0)}ث من 180 (يشمل وقت ضبط المزامنة)`);
+  A(w.maxStuck <= 4, `أطول توقف ${w.maxStuck}ث`);
+  A(await p.evaluate(() => !vB.paused && vB.currentTime > 100), "قناة المعلق شغالة");
+  A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+}, { long: true });
+
+/* =============== التشغيل =============== */
+(async () => {
+  browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--autoplay-policy=no-user-gesture-required", "--disable-background-media-suspend", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"] });
+  const todo = T.filter(t => !FILTER || FILTER.test(t.name)).sort((a, b) => b.long - a.long);
+  const results = []; let idx = 0;
+  async function worker() {
+    while (idx < todo.length) {
+      const t = todo[idx++], checks = [], start = Date.now();
+      const A = (cond, msg) => checks.push([!!cond, msg]);
+      try { await t.fn(A); } catch (e) { checks.push([false, "استثناء: " + e.message.split("\n")[0]]); }
+      const pass = checks.length && checks.every(c => c[0]);
+      results.push({ name: t.name, pass, checks, secs: (Date.now() - start) / 1000 });
+      console.log(`${pass ? "✅" : "❌"} ${t.name} (${((Date.now() - start) / 1000).toFixed(0)}ث)`);
+      for (const [ok, m] of checks) if (!ok || process.env.VERBOSE) console.log(`     ${ok ? "✓" : "✗"} ${m}`);
+    }
+  }
+  await Promise.all(Array.from({ length: CONC }, worker));
+  await browser.close();
+  const passN = results.filter(r => r.pass).length, checksN = results.reduce((s, r) => s + r.checks.length, 0);
+  console.log(`\nالنتيجة: ${passN}/${results.length} اختبار نجح — ${checksN} فحص`);
+  fs.writeFileSync((process.env.OUT || "/tmp") + "/ui_results.json", JSON.stringify(results, null, 1));
+  process.exit(passN === results.length ? 0 : 1);
+})();

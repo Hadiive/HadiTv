@@ -1,0 +1,39 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.hadi.tv"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.hadi.tv"
+        minSdk 23
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv("VERSION_CODE") ?: "1")
+        versionName "1." + (System.getenv("VERSION_CODE") ?: "0")
+    }
+
+    // مفتاح توقيع ثابت عشان التحديثات تنزل فوق النسخة القديمة بدون حذف
+    signingConfigs {
+        hadi {
+            storeFile file("hadi-tv.keystore")
+            storePassword "haditv123"
+            keyAlias "haditv"
+            keyPassword "haditv123"
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.hadi
+        }
+        debug {
+            signingConfig signingConfigs.hadi
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
