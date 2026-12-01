@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+  // قبل ما ترسم الصفحة: لو تلفزيون نرسمها بعرض 1920 عشان ما تطلع مكبّرة
+  (function () { try {
+    var ui = JSON.parse(localStorage.getItem("hadi.ui") || '"auto"');
+    var tv = ui === "tv" || (ui === "auto" && (/[?&]tv=1/.test(location.search) || /HadiTV-TV|Android TV|GoogleTV|BRAVIA|AFT[A-Z]|SMART-TV|SmartTV|Tizen|Web0S|AndroidTV/i.test(navigator.userAgent)));
+    if (tv) document.querySelector('meta[name="viewport"]').setAttribute("content", "width=1920");
+  } catch (e) {} })();
+</script>
 <title>Hadi TV</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">

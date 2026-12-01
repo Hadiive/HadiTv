@@ -29,6 +29,9 @@ function isTV() { return document.body.classList.contains("tv"); }
 function applyLook() {
   const ui = LS.get("ui", "auto"), tv = ui === "tv" || (ui === "auto" && detectTV());
   document.body.classList.toggle("tv", tv);
+  // التلفزيون يعرض الصفحة بعرض ~960 بكسل فتطلع كل شي كبير: نخليه يرسم بعرض 1920 ويصغّرها على الشاشة
+  const vp = document.querySelector('meta[name="viewport"]');
+  if (vp) vp.setAttribute("content", tv ? "width=1920" : "width=device-width,initial-scale=1");
   document.body.dataset.theme = LS.get("theme", "pitch");
   document.body.dataset.bg = LS.get("bg", "lights");
   $$("#uiSeg button").forEach(b => b.classList.toggle("on", b.dataset.ui === ui));

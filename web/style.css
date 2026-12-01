@@ -144,8 +144,8 @@ body.tv.watching #tvHome{display:none}
 .tv-groups{display:flex;flex-direction:column;gap:8px;overflow-y:auto;padding:6px;background:color-mix(in srgb,var(--panel) 70%,transparent);border-radius:18px;scrollbar-width:none}
 .tv-groups button{text-align:right;font-size:20px;padding:14px 18px;border-radius:12px;background:transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 .tv-groups button.cur{color:var(--accent);font-weight:700}
-.tv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px;overflow-y:auto;align-content:start;padding:8px;scrollbar-width:none}
-.tcard{height:160px;border-radius:18px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px;font-size:19px}
+.tv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;overflow-y:auto;align-content:start;padding:8px;scrollbar-width:none}
+.tcard{height:150px;border-radius:18px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px;font-size:19px}
 .tcard .logo-i{width:88px;height:64px;font-size:30px;background:transparent}
 .tcard .nm{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tcard .fav{position:absolute}

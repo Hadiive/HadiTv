@@ -623,6 +623,26 @@ test("التلفزيون: تعبئة بيانات Xtream بالريموت خان
   A(await p.evaluate(() => channels.length) === 5, "القنوات تحملت: " + await p.evaluate(() => channels.length));
   await p.close2();
 });
+test("تلفزيون بعرض صغير (960 مثل Google TV): الواجهة تتصغر وتطلع 4 كروت أو أكثر بالسطر", async (A) => {
+  const list = []; for (let i = 0; i < 30; i++) list.push(["مسلسل رقم " + i + " (2025)", vod("S"), "مسلسلات | AR"]);
+  const ua = "Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36 HadiTV-TV";
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 2, isMobile: true, userAgent: ua });
+  const p = await ctx.newPage(); await p.route(/fonts|jsdelivr/, r => r.abort());
+  await p.goto(APP);
+  await p.evaluate(m => { localStorage.clear(); localStorage.setItem("hadi.source", '{"type":"file"}'); localStorage.setItem("hadi.fileText", JSON.stringify(m)); }, m3u(list));
+  await p.reload(); await sleep(1200);
+  const r = await p.evaluate(() => {
+    const cards = [...document.querySelectorAll("#tvGrid .tcard")].map(c => c.getBoundingClientRect());
+    const firstRowTop = cards[0].top, perRow = cards.filter(c => Math.abs(c.top - firstRowTop) < 5).length;
+    const g = document.querySelector("#tvGroups").getBoundingClientRect();
+    return { iw: innerWidth, perRow, groupsVisible: g.right <= innerWidth + 1 && g.left >= -1, sw: document.documentElement.scrollWidth };
+  });
+  A(r.iw >= 1900, "الصفحة ترسم بعرض 1920 وتتصغر: " + r.iw);
+  A(r.perRow >= 4, "كروت بالسطر: " + r.perRow);
+  A(r.groupsVisible && r.sw <= r.iw + 1, "قائمة المجموعات على اليمين ظاهرة كاملة");
+  await p.screenshot({ path: SHOTS + "/tv_960.png" });
+  await ctx.close();
+});
 test("التعرف التلقائي على التلفزيون (User-Agent)", async (A) => {
   const ua = "Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2 Build/STT1.211025.001.Z4; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36 HadiTV-TV";
   const p = await open({ list: [["A", vod("S")]], ua, viewport: { width: 1280, height: 720 } });
