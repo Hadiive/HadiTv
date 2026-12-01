@@ -157,7 +157,8 @@ public class LocalServer {
 
     // ------------------------------------------------------------------
     /** يفتح الرابط ويتبع التحويلات (حتى http↔https) مع إعادة المحاولة. */
-    private HttpURLConnection open(String url, String range, int attempts) throws IOException {
+    private HttpURLConnection open(String url, String range, int attempts) throws IOException { return open(url, range, attempts, 20000); }
+    private HttpURLConnection open(String url, String range, int attempts, int readTimeout) throws IOException {
         IOException last = null;
         for (int a = 0; a < attempts; a++) {
             try {
@@ -166,7 +167,7 @@ public class LocalServer {
                     HttpURLConnection h = (HttpURLConnection) new URL(cur).openConnection();
                     h.setInstanceFollowRedirects(false);
                     h.setConnectTimeout(12000);
-                    h.setReadTimeout(20000);
+                    h.setReadTimeout(readTimeout);
                     h.setRequestProperty("User-Agent", UA);
                     h.setRequestProperty("Accept", "*/*");
                     if (range != null) h.setRequestProperty("Range", range);
@@ -197,6 +198,7 @@ public class LocalServer {
                 send(out, 502, "text/plain", ("upstream error: " + e.getMessage()).getBytes(), null);
                 return;
             }
+            boolean ok = true;
             try {
                 int code = h.getResponseCode();
                 String finalUrl = h.getURL().toString();
@@ -209,17 +211,21 @@ public class LocalServer {
 
                 Map<String, String> extra = new HashMap<>();
                 if (h.getHeaderField("Content-Range") != null) extra.put("Content-Range", h.getHeaderField("Content-Range"));
+                if (h.getHeaderField("Accept-Ranges") != null) extra.put("Accept-Ranges", h.getHeaderField("Accept-Ranges"));
 
                 if ((length >= 0 && length <= MAX_FULL) || isList) {
                     byte[] data;
                     try {
                         data = readAll(body, MAX_FULL);
+                        body.close();
                     } catch (IOException e) {
+                        ok = false;
                         if (attempt < 2) continue;            // انقطع بالنص: نعيد الطلب
                         send(out, 502, "text/plain", "truncated".getBytes(), null);
                         return;
                     }
                     if (length >= 0 && data.length < length) {
+                        ok = false;
                         if (attempt < 2) continue;
                         send(out, 502, "text/plain", "truncated".getBytes(), null);
                         return;
@@ -240,14 +246,19 @@ public class LocalServer {
                 sb.append("HTTP/1.0 ").append(code).append(" OK\r\n");
                 sb.append("Content-Type: ").append(ctype).append("\r\n");
                 for (Map.Entry<String, String> e : extra.entrySet()) sb.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+                // الأفلام والحلقات: المشغل لازم يعرف حجم الملف عشان يقدر يقفز فيه (بدونه = شاشة فاضية بدون صوت)
+                if (length >= 0) sb.append("Content-Length: ").append(length).append("\r\n");
                 sb.append("Cache-Control: no-store\r\nConnection: close\r\n\r\n");
                 out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while ((n = body.read(buf)) != -1) { out.write(buf, 0, n); out.flush(); }
+                body.close();
                 return;
+            } catch (IOException e) {
+                ok = false; throw e;
             } finally {
-                h.disconnect();
+                if (!ok) h.disconnect();
             }
         }
     }
@@ -258,17 +269,17 @@ public class LocalServer {
         for (int a = 0; a < attempts; a++) {
             HttpURLConnection h = null;
             try {
-                h = open(url, null, 2);
+                h = open(url, null, 2, 10000);   // جزء علّق 10 ثواني = نعيد طلبه بدل ما ننتظر
                 int code = h.getResponseCode();
                 if (code >= 400) { if (code < 500) return null; continue; }
                 long len = h.getContentLengthLong();
-                byte[] d = readAll(h.getInputStream(), MAX_FULL);
-                if (len >= 0 && d.length < len) continue;
+                InputStream in = h.getInputStream();
+                byte[] d = readAll(in, MAX_FULL);
+                in.close();   // نرجع الاتصال للمجموعة (keep-alive) بدل ما نفتح اتصال جديد كل مرة
+                if (len >= 0 && d.length < len) { h.disconnect(); continue; }
                 return new Object[]{d, h.getURL().toString()};
             } catch (IOException e) {
-                // نعيد المحاولة
-            } finally {
-                if (h != null) h.disconnect();
+                if (h != null) h.disconnect();   // نعيد المحاولة باتصال جديد
             }
         }
         return null;

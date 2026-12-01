@@ -591,6 +591,13 @@ setInterval(() => { $("#clock").textContent = new Date().toLocaleTimeString("ar-
 
 /* ================= التشغيل ================= */
 const engines = { A: null, B: null };
+// نوقف التشغيل كله: المراقبة، إعادة المحاولة، وأي سؤال مفتوح عن القناة
+function stopMain() {
+  WD.active = false; clearTimeout(WD.retryT); if (WD.asking) cancelAsk(); WD.asking = false; WD.stuck = 0; stopEngine("A", vA);
+  $("#toast").classList.remove("show"); centerMsg("");
+  document.body.classList.remove("vod"); setAll("[data-skipbtn]", e => e.classList.remove("on")); INTRO.skipAt = null;
+  if (typeof setSepModes === "function") setSepModes();
+}
 function stopEngine(k, el) {
   const e = engines[k]; engines[k] = null;
   if (e) { try { e.destroy(); } catch (_) {} }
@@ -671,7 +678,7 @@ function playMain(c, keepRecovery) {
   }
   initAudio();
   if (!keepRecovery) { WD.tries = 0; WD.tried = new Set(); WD.declined = new Set(); WD.backupFrom = null; cancelAsk(); WD.everPlayed = false; clearHighlights(); BR.reset(); $("#trackBox").hidden = true; }
-  clearTimeout(WD.retryT); WD.gaveUp = false;
+  clearTimeout(WD.retryT); WD.gaveUp = false; WD.active = true;
   WD.started = false; WD.startAt = Date.now(); WD.stuck = 0; WD.good = 0; WD.last = 0; WD.tried.add(c.url);
   cur = c; LS.set("last", c.url);
   document.body.classList.toggle("vod", isVod(c)); applyMix();
@@ -694,7 +701,7 @@ function engineName() {
 }
 // الصوت شغال بس ما فيه صورة (مثلًا ترميز H.265): نجرب الطريقة اللي بعدها ونحفظها للقناة
 function tryNextEngine(why) {
-  if (!cur) return false;
+  if (!cur || !WD.active) return false;
   if (why === "nopic" && WD.backupFrom && WD.backupFrom !== cur) {      // الاحتياطي بدون صورة → نرجع للأصلي
     const back = WD.backupFrom; WD.backupFrom = null; toast("الرابط الاحتياطي بدون صورة — رجعنا للأصلي");
     WD.tried.add(cur.url); playMain(back, true); return true;
@@ -708,7 +715,7 @@ function tryNextEngine(why) {
 }
 // لما القناة تعلق أو تفشل: رابط احتياطي، وإلا نعيد المحاولة بدون ما نوقف
 function recoverMain(why) {
-  if (!cur) return;
+  if (!cur || !WD.active) return;
   WD.tries++;
   // إذا القناة كانت شغالة وعلّقت: أول مرة نعيد الاتصال بنفس الرابط، وبعدها نعرض الاحتياطي عليك
   const bk = (why === "stall" && WD.tries < 2) ? null : backupFor(cur);
@@ -722,14 +729,15 @@ function recoverMain(why) {
   const target = cur, delay = Math.min(10000, 1500 * WD.tries);
   centerMsg('<div><div class="spin" style="margin:auto"></div><br>نعيد الاتصال…</div>');
   clearTimeout(WD.retryT);
-  WD.retryT = setTimeout(() => { if (cur === target) { WD.tried = new Set(); playMain(target, true); } }, delay);
+  WD.retryT = setTimeout(() => { if (cur === target && WD.active) { WD.tried = new Set(); playMain(target, true); } }, delay);
 }
 // نسألك قبل ما ننقلك للاحتياطي، وبنفس الوقت نكمل نحاول بالرابط الحالي
 function offerBackup(bk) {
+  if (!WD.active) return;
   WD.asking = true; const from = cur;
   ask("القناة علّقت", `أنقلك للرابط الاحتياطي «${bk.name}»؟`, "انتقل", "لا، خلني هنا").then(ok => {
     WD.asking = false;
-    if (ok === null || cur !== from) return;
+    if (ok === null || cur !== from || !WD.active) return;
     if (ok) { WD.backupFrom = WD.backupFrom || from; WD.tried.add(from.url); playMain(bk, true); }
     else { WD.declined.add(bk.url); toast("تمام — نكمل نحاول بنفس الرابط"); }
   });
@@ -823,7 +831,7 @@ $$("#modes button").forEach(b => b.onclick = () => { setMode(b.dataset.m); toast
 const SEP_CODE = `
 class HadiSep extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: "hard", defaultValue: 0, minValue: -1, maxValue: 1 }]; }
-  constructor() {
+  constructor(o) {
     super();
     const N = this.N = 1024, H = this.H = 512, K = N / 2 + 1;
     this.win = new Float32Array(N);
@@ -840,7 +848,10 @@ class HadiSep extends AudioWorkletProcessor {
     const edges = [100, 180, 300, 450, 650, 900, 1250, 1700, 1950];
     this.bandOf = new Int8Array(K).fill(-1);
     for (let k = 0; k < K; k++) { const hz = k * this.binHz; for (let b = 0; b < 8; b++) if (hz >= edges[b] && hz < edges[b + 1]) this.bandOf[k] = b; }
-    this.fpAcc = new Float64Array(8); this.fpN = 0;
+    this.fpAcc = new Float64Array(8); this.fpN = 0; this.fpOn = !!(o && o.processorOptions && o.processorOptions.fp);
+    // mode: sep = فصل كامل · pass = يمرر الصوت مثل ما هو (أفلام/مسلسلات) · off = ما يشتغل أبد (توفير للجهاز)
+    this.mode = "sep"; this.fp = false;
+    this.port.onmessage = e => { if (e.data.mode) this.mode = e.data.mode; if ("fp" in e.data) this.fp = e.data.fp; };
   }
   fft(re, im, inv) {
     const n = re.length;
@@ -896,9 +907,12 @@ class HadiSep extends AudioWorkletProcessor {
     }
     // بث مونو: ما فيه شي نفصله، نخلي الكل "جمهور" عشان ما ينكتم الصوت
     this.mono = side < tot * 1e-5;
-    this.fpQ = this.fpQ || [];
-    this.fpQ.push(currentTime, ...this.fpAcc); this.fpAcc.fill(0);
-    if (this.fpQ.length >= 9 * 8) { this.port.postMessage(this.fpQ); this.fpQ = []; }
+    if (this.fpOn && this.fp) {
+      this.fpQ = this.fpQ || [];
+      this.fpQ.push(currentTime, ...this.fpAcc);
+      if (this.fpQ.length >= 9 * 8) { this.port.postMessage(this.fpQ); this.fpQ = []; }
+    }
+    this.fpAcc.fill(0);
     this.fft(ar, ai, true); this.fft(dr, di, true);
     const o = this.ola;
     for (let i = 0; i < N; i++) {
@@ -914,6 +928,15 @@ class HadiSep extends AudioWorkletProcessor {
   process(inputs, outputs, params) {
     const inp = inputs[0], L = inp[0], R = inp[1] || inp[0];
     const oa = outputs[0], od = outputs[1], n = (oa[0] || []).length || 128;
+    if (this.mode !== "sep") {
+      if (this.mode === "pass") { oa[0].set(L || oa[0].fill(0)); oa[1].set(R || oa[1].fill(0)); }
+      if (this.mode === "pass" && this.fp) for (let i = 0; i < n; i++) {   // بس بصمة المقدمة
+        const off = this.N - this.H + this.n;
+        this.inL[off] = L ? L[i] : 0; this.inR[off] = R ? R[i] : 0;
+        if (++this.n === this.H) { this.n = 0; this.frame(0); }
+      }
+      return true;
+    }
     for (let i = 0; i < n; i++) {
       oa[0][i] = this.q[0][this.qp]; oa[1][i] = this.q[1][this.qp];
       od[0][i] = this.q[2][this.qp]; od[1][i] = this.q[3][this.qp]; this.qp++;
@@ -929,8 +952,8 @@ async function initSep(upA, upB) {
   if (!ctx.audioWorklet || !window.AudioWorkletNode) return;
   const url = URL.createObjectURL(new Blob([SEP_CODE], { type: "application/javascript" }));
   await ctx.audioWorklet.addModule(url);
-  const mk = up => { const n = new AudioWorkletNode(ctx, "hadi-sep", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2] }); up.connect(n); return n; };
-  G.sepA = mk(upA); G.sepB = mk(upB);
+  const mk = (up, fp) => { const n = new AudioWorkletNode(ctx, "hadi-sep", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2], processorOptions: { fp } }); up.connect(n); return n; };
+  G.sepA = mk(upA, true); G.sepB = mk(upB, false);
   G.sepA.port.onmessage = ev => introBands(ev.data);
   const g = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
   G.ambA = g(1); G.dirA = g(1); G.dirB = g(0);
@@ -943,7 +966,16 @@ async function initSep(upA, upB) {
   applyMix();
 }
 
+// نشغّل الفصل الثقيل بس وقت ما نحتاجه
+function setSepModes() {
+  if (!G.useSep) return;
+  const watching = WD.active && !!cur, vod = watching && isVod(cur);
+  const mA = !watching ? "off" : vod ? "pass" : "sep", mB = watching && !vod && commCh ? "sep" : "off", fp = vod && cur.kind === "episode";
+  if (G.sepAmode !== mA + fp) { G.sepAmode = mA + fp; G.sepA.port.postMessage({ mode: mA, fp }); }
+  if (G.sepBmode !== mB) { G.sepBmode = mB; G.sepB.port.postMessage({ mode: mB }); }
+}
 function applyMix() {
+  setSepModes();
   const cRaw = +$("#crowd").value, mRaw = +$("#comm").value;
   setAll("[data-crowdval]", e => e.textContent = cRaw + "%");
   setAll("[data-commval]", e => e.textContent = mRaw + "%");
@@ -974,6 +1006,7 @@ function step(which, d) { const el = $("#" + which); el.value = Math.max(+el.min
 /* ================= المزامنة التلقائية ================= */
 const SY = { rate: 4000, dec: 12, len: 0, ring: null, w: 0, filled: 0, acc: [0, 0, 0, 0], cnt: 0, busy: false, ok: false, last: 0, bad: 0 };
 function onAudio(e) {
+  if (!WD.active || isVod(cur)) return;   // التحليل للمباريات بس
   const ib = e.inputBuffer, c0 = ib.getChannelData(0), c1 = ib.getChannelData(1), c2 = ib.getChannelData(2), c3 = ib.getChannelData(3);
   const d = SY.dec, r = SY.ring, a = SY.acc, n = c0.length;
   for (let i = 0; i < n; i++) {
@@ -1115,7 +1148,7 @@ $("#radioGo").onclick = () => {
 $("#radioUrl").value = LS.get("radio", "");
 
 /* ================= مانع التعليق ================= */
-const WD = { declined: new Set(), asking: false, last: 0, stuck: 0, good: 0, tries: 0, tried: new Set(), started: false, everPlayed: false, startAt: 0, gaveUp: false, retryT: 0, lastB: 0, stuckB: 0 };
+const WD = { active: false, declined: new Set(), asking: false, last: 0, stuck: 0, good: 0, tries: 0, tried: new Set(), started: false, everPlayed: false, startAt: 0, gaveUp: false, retryT: 0, lastB: 0, stuckB: 0 };
 let toastT;
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("show"), 2600); }
 function jumpGap(el) {
@@ -1151,6 +1184,7 @@ function backupFor(c) {
   return alts.sort((a, b) => cost(a) - cost(b))[0];
 }
 function watchdogTick() {
+  if (!WD.active) { WD.last = vA.currentTime; return; }   // ما فيه شي شغال (القائمة/بعد الطلوع): لا مراقبة ولا تنبيهات
   if (!cur || WD.gaveUp || SY.busy || (vA.paused && WD.started)) { WD.last = vA.currentTime; }
   else {
     const t = vA.currentTime, prog = t > WD.last + 0.05; WD.last = t;
@@ -1615,7 +1649,7 @@ function leaveWatching() {
   const c = cur;
   if (isVod(c) && isFinite(vA.duration) && vA.currentTime > 30) { const m = LS.get("pos", {}); m[c.url] = vA.currentTime > vA.duration - nearEnd() ? 0 : Math.floor(vA.currentTime); LS.set("pos", m); }
   document.body.classList.remove("watching");
-  stopEngine("A", vA); if (commCh) setComm(null);
+  stopMain(); if (commCh) setComm(null);
   renderTVGrid();
   // من حلقة: نرجع لقائمة حلقات نفس المسلسل ونفس الموسم، وزر رجوع ثاني يرجع لكل المسلسلات
   if (c && c.kind === "episode" && c.ctx && c.ctx.series) { openSeries(c.ctx.series, c.ctx.sn, c.url); return; }
@@ -1688,7 +1722,7 @@ document.addEventListener("keydown", e => {
 
 /* ================= البداية ================= */
 // تحديث جديد: ننسى طرق التشغيل المحفوظة عشان القنوات تتجرب من جديد بالمكتبات الجديدة
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 if (LS.get("ver", 0) !== APP_VERSION) { LS.set("eng", {}); LS.set("ver", APP_VERSION); }
 buildSwatches();
 applyLook();

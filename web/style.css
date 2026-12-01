@@ -231,3 +231,4 @@ body.tv .seek:focus .knob{width:28px;height:28px;margin:-14px 0 0 -14px}
 
 /* زر تخطي المقدمة يلمع لما تبدأ المقدمة */
 [data-skipbtn].on{background:var(--accent)!important;color:var(--on-accent)!important;font-weight:700;animation:pl 1.2s 3}
+body.tv .vodpc{display:none!important}

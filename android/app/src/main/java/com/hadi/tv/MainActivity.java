@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -19,6 +20,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private LocalServer server;
     private long lastBack;
+    private int port;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -27,7 +29,6 @@ public class MainActivity extends Activity {
         hideSystemBars();
 
         server = new LocalServer(getAssets());
-        int port;
         try {
             port = server.start(8765);
         } catch (Exception e) {
@@ -36,6 +37,11 @@ public class MainActivity extends Activity {
             return;
         }
 
+        makeWeb();
+    }
+
+    /** نبني الواجهة. لو انهارت (نقص ذاكرة بالتلفزيون) نبنيها من جديد بدل ما يقفل التطبيق. */
+    private void makeWeb() {
         web = new WebView(this);
         web.setBackgroundColor(Color.BLACK);
         web.setFocusable(true);
@@ -55,6 +61,15 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 return !"127.0.0.1".equals(u.getHost());   // ما نطلع من التطبيق
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view != web) return true;
+                try { setContentView(new View(MainActivity.this)); view.destroy(); } catch (Exception ignored) { }
+                web = null;
+                view.postDelayed(() -> { if (!isFinishing()) { makeWeb(); Toast.makeText(MainActivity.this, "رجعنا شغّلنا الواجهة", Toast.LENGTH_SHORT).show(); } }, 300);
+                return true;
             }
         });
         // نرسم الواجهة بعرض 1920 دايمًا (أغلب التلفزيونات تعرض الصفحة بعرض 960 فتطلع مكبّرة)

@@ -202,7 +202,7 @@ test("بث TS يعلق → احتياطي", async (A) => {
   const s = uid(), p = await open({ list: [["Alkass 1 HD", ts(s, "stall", "S")], ["Alkass 1 FHD", ts(s, "ok", "S")]] });
   await play(p, 0); A(await waitPlaying(p, 25000), "بدأ");
   A(await acceptBackups(p, 80000), "سألني");
-  let ok = false, t0 = Date.now(); while (Date.now() - t0 < 30000 && !ok) { await sleep(1000); ok = (await state(p)).now === "Alkass 1 FHD"; }
+  let ok = false, t0 = Date.now(); while (Date.now() - t0 < 30000 && !ok) { await sleep(1000); ok = (await state(p)).now === "Alkass 1 FHD"; if (process.env.DBG) console.log(await p.evaluate(() => [cur.name, WD.asking, WD.tries, WD.active, document.querySelector("#toast").textContent, document.querySelector("#mAsk").hidden, document.querySelector("#askTitle").textContent].join(" | "))); }
   A(ok, "انتقل للاحتياطي");
   A(await waitPlaying(p, 25000), "اشتغل");
   await p.close2();
@@ -259,7 +259,7 @@ test("Xtream: الأفلام والمسلسلات ظاهرة وتشتغل، وا
   const p = await open({ storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
   await sleep(3500);
   const secs = await p.$$eval(".side .secs .sec", e => e.map(x => x.textContent));
-  A(secs.length === 3 && /أفلام \(2\)/.test(secs[1]) && /مسلسلات \(2\)/.test(secs[2]), "الأقسام: " + secs.join(" | "));
+  A(secs.length === 3 && /أفلام \(3\)/.test(secs[1]) && /مسلسلات \(2\)/.test(secs[2]), "الأقسام: " + secs.join(" | "));
   A(await p.evaluate(() => channels.length) === 5, "القنوات المباشرة باقية");
   await p.click(".side .secs .sec:nth-child(2)"); await sleep(300);
   A((await p.textContent("#channels")).includes("Test Movie"), "الفيلم ظاهر");
@@ -384,7 +384,45 @@ test("الطلوع من الحلقة: يسأل، ويرجعك لحلقات ال�
   A(await p.evaluate(() => !document.body.classList.contains("watching") && !document.querySelector("#mSeries").hidden), "طلع لقائمة حلقات المسلسل");
   await p.keyboard.press("Escape"); await sleep(400);
   A(await p.evaluate(() => document.querySelector("#mSeries").hidden && !!document.activeElement.closest("#tvHome")), "رجوع ثاني = قائمة المسلسلات");
+  A(await p.evaluate(() => ![...document.querySelectorAll("[data-vodonly], .vodctl, .vodpc")].some(e => e.offsetParent !== null)), "أزرار المشغل (تخطي المقدمة…) مختفية بالشاشة الرئيسية");
+  A(await p.evaluate(() => !document.body.classList.contains("vod") && !WD.active), "ما فيه شي شغال بالخلفية");
   A(!p.errors.length, "بدون أخطاء");
+  await p.close2();
+});
+test("ما يطلع تنبيه 'القناة علّقت' وانت مو داخل قناة (فتح التطبيق + التنقل بالمسلسلات)", async (A) => {
+  const s = uid(), url = live(s, "dead", "S");
+  const p = await open({ viewport: { width: 1920, height: 1080 }, query: "?tv=1", list: [["SSC 1 HD", url], ["SSC 1 FHD", live(s, "dead", "S")]], storage: { last: url } });
+  let msgs = [];
+  const watchMsgs = async (secs) => { for (let i = 0; i < secs; i++) { await sleep(1000); const m = await p.evaluate(() => [document.querySelector("#mAsk").hidden ? "" : document.querySelector("#askTitle").textContent, document.querySelector("#toast").classList.contains("show") ? document.querySelector("#toast").textContent : ""].filter(Boolean)); msgs.push(...m); } };
+  await watchMsgs(26);
+  A(!msgs.some(m => /علّقت|نعيد|طريقة تشغيل/.test(m)), "فتح التطبيق وآخر قناة محفوظة: بدون تنبيهات (" + [...new Set(msgs)].join(" | ") + ")");
+  A(await p.evaluate(() => !vA.getAttribute("src") && !engines.A), "وما شغّل القناة بالخلفية");
+  // تشغيل قناة ما تشتغل وبعدين الطلوع منها قبل ما تبدأ، والتنقل بالقوائم
+  await p.evaluate(() => playMain(channels[0])); await sleep(3000);
+  await p.evaluate(() => hadiBack()); await sleep(300); await p.evaluate(() => { if (document.body.classList.contains("watching")) hadiBack(); });
+  await sleep(500);
+  A(await p.evaluate(() => !document.body.classList.contains("watching")), "طلع من القناة");
+  await p.evaluate(() => setSection("series")); msgs = [];
+  await watchMsgs(30);
+  A(!msgs.some(m => /علّقت|نعيد|طريقة تشغيل|ما اشتغلت/.test(m)), "بعد الطلوع وانا بالمسلسلات: بدون تنبيهات (" + [...new Set(msgs)].join(" | ") + ")");
+  A(await p.evaluate(() => !vA.getAttribute("src") && !engines.A && !WD.active), "ولا رجع شغّل القناة بالخلفية");
+  A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
+  await p.close2();
+}, { long: true });
+test("فيلم كبير (أكبر من 40MB) يشتغل بصورة وصوت ويقدر يقدّم فيه", async (A) => {
+  const p = await open({ viewport: { width: 1920, height: 1080 }, query: "?tv=1", storage: { source: { type: "xtream", server: FS + "/xtream", user: "u", pass: "p" } } });
+  await sleep(3500);
+  await p.evaluate(() => playMain(LIB.movie.find(m => m.name === "Big Movie")));
+  A(await waitPlaying(p), "بدأ");
+  await sleep(3000);
+  const r = await p.evaluate(() => ({ w: vA.videoWidth, t: vA.currentTime, d: vA.duration }));
+  A(r.w > 0 && r.t > 1, `فيه صورة (${r.w}px) والوقت يمشي ${r.t.toFixed(1)}`);
+  A(Math.abs(r.d - 100) < 2, "يعرف طول الفيلم: " + r.d);
+  const sp = await spectrum(p, 10); A(sp.all > 0.005, `فيه صوت (${sp.all.toFixed(3)})`);
+  await p.evaluate(() => { vA.currentTime = 70; }); await sleep(3000);
+  const t2 = await p.evaluate(() => vA.currentTime);
+  A(t2 > 70 && t2 < 76 && !(await p.evaluate(() => vA.paused)), "قدّم لثانية 70 وكمّل: " + t2.toFixed(1));
+  A(!p.errors.length, "بدون أخطاء: " + p.errors.join(" | "));
   await p.close2();
 });
 test("تحذير المحتوى للكبار قبل تشغيل الفيلم أو الحلقة", async (A) => {

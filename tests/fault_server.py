@@ -176,7 +176,8 @@ class H(BaseHTTPRequestHandler):
                 return self.out(200, b'[{"category_id":"7","category_name":"Action Movies"}]', "application/json")
             if act == "get_vod_streams":
                 return self.out(200, json.dumps([{"stream_id": 201, "name": "Test Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"},
-                                                   {"stream_id": 202, "name": "Night Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"}]).encode(), "application/json")
+                                                   {"stream_id": 202, "name": "Night Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"},
+                                                   {"stream_id": 999, "name": "Big Movie", "stream_icon": "", "category_id": "7", "container_extension": "mp4"}]).encode(), "application/json")
             if act == "get_vod_info":
                 vid = q.get("vod_id", [""])[0]
                 info = {"genre": "Drama", "mpaa_rating": "R"} if vid == "202" else {"genre": "Action", "mpaa_rating": "PG-13"}
