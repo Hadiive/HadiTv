@@ -181,7 +181,8 @@ class H(BaseHTTPRequestHandler):
             if act == "get_series":
                 return self.out(200, json.dumps([{"series_id": 301, "name": "Test Series", "cover": "", "category_id": "9"}]).encode(), "application/json")
             if act == "get_series_info":
-                eps = {"1": [{"id": "401", "episode_num": 1, "title": "Pilot", "container_extension": "mp4"}, {"id": "402", "episode_num": 2, "title": "Two", "container_extension": "mp4"}],
+                eps = {"1": [{"id": "401", "episode_num": 1, "title": "Test Series (2024) - S01E01 - Pilot", "container_extension": "mp4", "info": {"duration_secs": 90, "duration": "00:01:30"}},
+                             {"id": "402", "episode_num": 2, "title": "Test Series (2024) - S01E02", "container_extension": "mp4"}],
                        "2": [{"id": "403", "episode_num": 1, "title": "S2", "container_extension": "mp4"}]}
                 return self.out(200, json.dumps({"info": {"name": "Test Series"}, "episodes": eps}).encode(), "application/json")
             if act == "get_live_categories":

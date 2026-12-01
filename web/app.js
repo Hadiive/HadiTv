@@ -200,14 +200,24 @@ async function openSeries(s) {
   const show = sn => {
     $$("#seasonChips .chip").forEach(b => b.classList.toggle("on", b.dataset.s === sn));
     const box = $("#episodeList"); box.innerHTML = "";
-    (eps[sn] || []).forEach(e => {
-      const ep = { name: `${s.name} — م${sn} ح${e.episode_num || ""}${e.title && !String(e.title).includes(s.name) ? " · " + e.title : ""}`,
-        logo: (e.info && e.info.movie_image) || s.logo, group: s.group, kind: "episode",
-        url: `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}` };
-      const done = (LS.get("pos", {})[ep.url] || 0) > 0;
-      box.appendChild(chRow({ ...ep, name: (done ? "▶︎ " : "") + ep.name }, () => { closeModals(); playMain(ep); }, false));
+    const pos = LS.get("pos", {});
+    (eps[sn] || []).forEach((e, i) => {
+      const num = +e.episode_num || (i + 1);
+      const url = `${server}/series/${u}/${p}/${e.id}.${e.container_extension || "mp4"}`;
+      const ep = { name: `${s.name} — الموسم ${sn} الحلقة ${num}`, logo: (e.info && e.info.movie_image) || s.logo, group: s.group, kind: "episode", url };
+      // عنوان الحلقة بدون اسم المسلسل وبدون S01E03 المكرر
+      let title = String(e.title || "").replace(s.name, "").replace(/\(?\d{4}\)?/g, "").replace(/s\d+\s*e\d+/i, "").replace(/^[\s\-–—:|.]+|[\s\-–—:|.]+$/g, "");
+      if (!title || /^(episode|ep|e)?\s*\d+$/i.test(title)) title = "";
+      const dur = e.info && (e.info.duration || (e.info.duration_secs ? Math.round(e.info.duration_secs / 60) + " د" : ""));
+      const t = document.createElement("button"); t.className = "ep";
+      const img = ep.logo && /^https?:/i.test(ep.logo) ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(ep.logo)}" onerror="this.remove()">` : "";
+      const seen = pos[url] || 0, total = (e.info && e.info.duration_secs) || 0;
+      t.innerHTML = `<div class="thumb">${img}<span class="num">${num}</span>${seen ? `<i class="bar" style="width:${total ? Math.min(100, seen / total * 100) : 40}%"></i>` : ""}</div>
+        <div class="et"><b>الحلقة ${num}</b>${title ? `<span>${esc(title)}</span>` : ""}${dur ? `<small>${esc(String(dur))}</small>` : ""}</div>`;
+      t.onclick = () => { closeModals(); playMain(ep); };
+      box.appendChild(t);
     });
-    setTimeout(() => { const f = $("#episodeList .ch"); if (f && isTV()) f.focus(); }, 30);
+    setTimeout(() => { const f = $("#episodeList .ep"); if (f && isTV()) f.focus(); }, 30);
   };
   seasons.forEach(sn => { const b = document.createElement("button"); b.className = "chip"; b.dataset.s = sn; b.textContent = "الموسم " + sn; b.onclick = () => show(sn); $("#seasonChips").appendChild(b); });
   show(seasons[0]);
