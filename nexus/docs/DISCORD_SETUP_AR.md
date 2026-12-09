@@ -79,7 +79,7 @@
      | `/ext/mux` | `test-streams.mux.dev` |
      | `/ext/gtv` | `commondatastorage.googleapis.com` |
 
-     وضع التعيينات نفسها في ملف `.env` بالمتغير `ACTIVITY_URL_MAPPINGS` بهذا الشكل: `/ext/mux=test-streams.mux.dev,/ext/gtv=commondatastorage.googleapis.com`. يرسلها الخادم إلى الواجهة عبر `/api/config` حتى تحوّل الروابط. (ربط هذه القيمة داخل الواجهة قيد الإنجاز في الإصدار الحالي.)
+     وضع التعيينات نفسها في ملف `.env` بالمتغير `ACTIVITY_URL_MAPPINGS` بهذا الشكل: `/ext/mux=test-streams.mux.dev,/ext/gtv=commondatastorage.googleapis.com`. يرسلها الخادم إلى الواجهة عبر `/api/config` حتى تحوّل الروابط. وتطبّقها الواجهة تلقائيًا داخل Discord.
      إذا لم يوجد تعيين لنطاق ما، ستعرض المنصة رسالة واضحة تقترح فتح الموقع في المتصفح للمشاهدة بدلًا من النشاط.
 4. اختر **Art Assets** إن أردت إضافة صورة غلاف للنشاط.
 

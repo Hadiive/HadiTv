@@ -6,26 +6,22 @@ _State as of 2026-12-09 (v0.1.0)._
 
 | Area | Status |
 |---|---|
-| `packages/shared` | ✅ Complete and tested — **31 unit tests** passing (notification engine, time, sync, search, recommendations, compatibility, RBAC). |
-| `apps/server` | ✅ Complete and tested — **23 integration tests** passing against PostgreSQL (auth/CSRF/headers, RBAC/privacy, catalogue/progress, football/spoilers, notifications/idempotency, parties, export/delete). Typecheck clean. Migration `drizzle/0000_init.sql` covers all 34 tables. |
-| Discord bot | ✅ 23 slash commands + `/launch` entry point, panels, `/diagnose`, `/admin`, registration CLI. Not covered by automated tests. |
+| `packages/shared` | ✅ 32 unit tests. |
+| `apps/server` | ✅ 57 tests (integration against PostgreSQL + regressions + SSRF). Migration `drizzle/0000_init.sql`. |
+| `apps/web` | ✅ Web app, PWA (manifest, icons, service worker for push), Discord Activity bootstrap. 11 Playwright e2e flows. |
+| Discord bot | ✅ 23 slash commands + `/launch` entry point, panels, `/diagnose`, `/admin`, registration CLI. Not tested against real Discord. |
+| Deployment | ✅ `Dockerfile`, `docker-compose.yml` (app + PostgreSQL + Caddy), `docker-compose.media.yml`, `deploy/Caddyfile`, `.env.example`, `scripts/setup.mjs` wizard. |
+| Quality | ✅ `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e` all green. See [TEST_REPORT.md](TEST_REPORT.md). |
 | Documentation | ✅ `README.md`, `CLAUDE.md`, all files in `docs/`. |
 
-## In progress (parallel work)
+## Needs the owner (cannot be done from code)
 
-| Area | Notes |
-|---|---|
-| `apps/web` | React 19 + Vite app: scaffolding exists (`src/lib/api.ts`, `env.ts`, `i18n.ts`, `router.ts`, Vite proxy for `/api` and `/ws`); pages/components being written. Needs: home, title, player (hls.js/dash.js + `checkCompatibility`), party room (sync loop using `estimateClockOffset`/`correctDrift`), football, notifications + rules UI, settings/privacy, admin, PWA (manifest + service worker for Web Push), Discord Activity bootstrap (Embedded App SDK `authorize` → `POST /api/auth/activity`, URL mappings). |
-| e2e tests | `pnpm test:e2e` runs `apps/web/e2e/run.mjs` (to be written). |
-| Docker | `Dockerfile`, `docker-compose.yml` (app + PostgreSQL + Caddy), `docker-compose.media.yml` (adds `MEDIA_DIR` volume). The app image must include PostgreSQL client tools for backups. |
-| Setup wizard | `scripts/setup.mjs`: interactive `.env` generation incl. random `APP_SECRET`. |
+Discord application + bot token, a VPS and domain, optional TMDB / football keys — see the Arabic guides [DISCORD_SETUP_AR.md](DISCORD_SETUP_AR.md) and [VPS_SETUP_AR.md](VPS_SETUP_AR.md). Everything that touches real services is listed under "Not verified" in [LIMITATIONS.md](LIMITATIONS.md).
 
 ## How to resume work
 
-1. Read `CLAUDE.md` (rules and commands), then `docs/ARCHITECTURE.md` and `docs/API_DOCUMENTATION.md` (the web app's contract).
-2. `pnpm install`; start PostgreSQL (e.g. `docker run -d -p 5432:5432 -e POSTGRES_USER=nexus -e POSTGRES_PASSWORD=nexus -e POSTGRES_DB=nexus postgres:16`, then create `nexus_test` for tests).
-3. `pnpm typecheck && pnpm test` — everything should be green before you change anything.
+1. Read `CLAUDE.md`, then `docs/ARCHITECTURE.md` and `docs/API_DOCUMENTATION.md`.
+2. `pnpm install`; start PostgreSQL (e.g. `docker run -d -p 5432:5432 -e POSTGRES_USER=nexus -e POSTGRES_PASSWORD=nexus -e POSTGRES_DB=nexus postgres:17`, then create `nexus_test` and `nexus_e2e`).
+3. `pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm test:e2e` — all green before changing anything.
 4. `pnpm dev` and log in with a demo persona (no Discord keys needed in development).
-5. Pick up the "In progress" items above. Keep docs in sync (`API_DOCUMENTATION.md` for any route change, `DATABASE_SCHEMA.md` + a new migration for schema changes, `LIMITATIONS.md` for anything not done).
-6. Known issues worth fixing next are listed in `docs/LIMITATIONS.md` and `docs/ROADMAP.md` (v0.2).
-7. After the final run, fill the "Results" section of `docs/TEST_REPORT.md`.
+5. Next work: [ROADMAP.md](ROADMAP.md) v0.2. Keep docs in sync.

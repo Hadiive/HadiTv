@@ -41,6 +41,20 @@ describe('regressions', () => {
     await expect(t.ctx.parties.setSource(r.json.id, omar.userId, false)).rejects.toThrow();
   });
 
+  it('the host can make a member co-host, who can then control playback', async () => {
+    const sock = () => ({ readyState: 1, send: () => undefined, close: () => undefined }) as never;
+    const r = await t.api(owner.token, 'POST', '/api/parties', { name: 'co', type: 'movie_night', visibility: 'friends', mode: 'host', titleId: 'demo:movie:sintel' });
+    const id = r.json.id as string;
+    await t.ctx.parties.join(id, owner.userId, sock());
+    await t.ctx.parties.join(id, omar.userId, sock());
+    await expect(t.ctx.parties.control(id, omar.userId, { kind: 'play', position: 1 })).rejects.toThrow();
+    await expect(t.ctx.parties.setRole(id, omar.userId, owner.userId, 'cohost')).rejects.toThrow(); // only the host assigns
+    await t.ctx.parties.setRole(id, owner.userId, omar.userId, 'cohost');
+    await t.ctx.parties.control(id, omar.userId, { kind: 'play', position: 1 });
+    await t.ctx.parties.setRole(id, owner.userId, omar.userId, 'member');
+    await expect(t.ctx.parties.control(id, omar.userId, { kind: 'pause', position: 2 })).rejects.toThrow();
+  });
+
   it('digest items are bundled and delivered, not lost', async () => {
     // Put omar in football digest mode, then emit a football event that routes to the digest.
     await t.api(omar.token, 'PATCH', '/api/notifications/settings', { deliveryMode: { football: 'digest' }, footballScope: 'all', types: { 'football.kickoff': { enabled: true, channels: ['in_app'] } } });

@@ -127,6 +127,13 @@ const apiIn = (page, method, url, body) =>
   );
 
 const TITLE = 'demo:movie:sintel';
+/** Player controls auto-hide while playing; like a person, move the mouse over the video first. */
+async function control(page, testid) {
+  const box = await page.locator('video').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 5);
+  await page.mouse.move(box.x + box.width / 2 + 10, box.y + box.height / 2);
+  await page.click(`[data-testid="${testid}"]`, { timeout: 5_000 });
+}
 let owner;
 let sara;
 
@@ -182,11 +189,11 @@ await test('watch party: host controls sync to a friend (two browsers)', async (
   // both see two members
   await owner.page.waitForFunction(() => document.querySelectorAll('.member').length >= 2, null, { timeout: 10_000 });
   // guest cannot control in host mode
-  await sara.page.click('[data-testid="play-toggle"]');
+  await control(sara.page, 'play-toggle');
   await sara.page.waitForTimeout(800);
   assert.equal(await sara.page.evaluate(() => document.querySelector('video').paused), true, 'guest play must not start playback');
   // host plays → guest follows
-  await owner.page.click('[data-testid="play-toggle"]');
+  await control(owner.page, 'play-toggle');
   await sara.page.waitForFunction(() => !document.querySelector('video').paused && document.querySelector('video').currentTime > 1, null, { timeout: 10_000 });
   // host seeks to 20s → guest converges within 2s of host
   await owner.page.evaluate(() => {
@@ -199,7 +206,7 @@ await test('watch party: host controls sync to a friend (two browsers)', async (
   const [a, b] = await Promise.all([owner.page.evaluate(() => document.querySelector('video').currentTime), sara.page.evaluate(() => document.querySelector('video').currentTime)]);
   assert.ok(Math.abs(a - b) < 2, `drift ${Math.abs(a - b).toFixed(2)}s (host ${a.toFixed(1)}, guest ${b.toFixed(1)})`);
   // host pauses → guest pauses
-  await owner.page.click('[data-testid="play-toggle"]');
+  await control(owner.page, 'play-toggle');
   await sara.page.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 8_000 });
   await sara.page.waitForTimeout(1500);
   const after = await Promise.all([owner.page, sara.page].map((pg) => pg.evaluate(() => ({ t: document.querySelector('video').currentTime, paused: document.querySelector('video').paused }))));

@@ -20,5 +20,17 @@ First release.
 - **Operations:** load monitor with load shedding, in-process scheduler, backups with verification, restore simulation and CLI restore, retention.
 - **Docs:** full documentation set in `docs/`.
 
-### In progress
-- Web app UI, PWA, e2e tests, Docker/Caddy deployment files, setup wizard.
+- **Web app:** React 19 client for browser, PWA and Discord Activity (RTL-first Arabic/English), player with hls.js/dash.js/native engines, subtitles, party room, football centre, notification centre and rule editor, settings/privacy, admin dashboard.
+- **Deployment:** Docker image (with PostgreSQL 17 client tools), compose for lightweight and media modes, Caddy with automatic HTTPS, `.env.example`, interactive setup wizard (generates secrets and VAPID keys).
+- **Quality:** ESLint (incl. React hooks rules), Playwright end-to-end suite, SSRF tests.
+
+### Fixed (found during final testing)
+- Party page request loop caused by an unstable translation function.
+- Production static serving crash (`setHeaders`).
+- Rate limiting is per signed-in user rather than per IP.
+- Caddy no longer returns 503 for up to 30 s after an app restart.
+- SSRF: addresses are checked at connect time (DNS rebinding) with complete IPv4/IPv6 special-range coverage; responses are size-capped while streaming.
+- Restore keeps the list of backups (including the automatic safety backup).
+- Failed or cancelled `@everyone` announcements no longer use up the daily allowance.
+- Co-host role can be assigned and removed by the host; co-hosts cannot remove each other.
+- Digest delivery, goal notifications for both teams, content-based event ids, API-Football budget, scheduled-party sweep, audit-log retention, Riyadh-time backup hour, unknown bot users no longer create accounts.

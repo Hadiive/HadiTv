@@ -131,7 +131,7 @@ export function systemRoutes(app: FastifyInstance, ctx: Ctx) {
     const { host } = req.params as { host: string; '*': string };
     const rest = (req.params as Record<string, string>)['*'] ?? '';
     const base = IMG_HOSTS[host];
-    if (!base || !/^[A-Za-z0-9/_.\-]+$/.test(rest) || rest.includes('..') || rest.length > 300) throw notFound('image');
+    if (!base || !/^[A-Za-z0-9/_.-]+$/.test(rest) || rest.includes('..') || rest.length > 300) throw notFound('image');
     const qs = host === 'discordcdn' ? '?size=128' : '';
     const key = `${host}/${rest}`;
     const hit = imgCache.get(key);

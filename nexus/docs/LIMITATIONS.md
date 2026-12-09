@@ -26,7 +26,7 @@ Requires only PostgreSQL. In development (or with `ENABLE_DEMO_CONTENT=true`):
 ## Needs Discord verification / has Discord-side limits
 
 - **Activity (in-Discord app):** unverified Activities are, per our research (to verify), usable only by the app owner, team members and App Testers (max 50) and in servers with fewer than 25 members. The web app and bot are unaffected.
-- External video hosts inside the Activity need Discord URL mappings; otherwise playback inside the Activity is refused with `host_not_mapped`. The server exposes `ACTIVITY_URL_MAPPINGS` via `/api/config`; client-side remapping is part of the web app (in progress).
+- External video hosts inside the Activity need Discord URL mappings; otherwise playback inside the Activity is refused with `host_not_mapped`. The server exposes `ACTIVITY_URL_MAPPINGS` via `/api/config` and the web app applies them with the SDK's `patchUrlMappings`; each mapping must also be added in the Developer Portal.
 - Discord does not support Arabic command localisation: command descriptions are "English · Arabic".
 - Bot DMs fail with no mutual server (error 50278) or closed DMs (50007); notifications fall back to in-app.
 
@@ -39,25 +39,19 @@ Requires only PostgreSQL. In development (or with `ENABLE_DEMO_CONTENT=true`):
 
 ## Technical limits of the current build
 
-- **Single instance only.** Party live state (ready flags, votes, countdown timers, sockets), the presence map and the image-proxy cache are in memory; a restart drops live party state (persisted playback/members survive). No horizontal scaling.
+- **Single instance only.** Party live state (ready flags, votes, countdown timers, sockets) and the image-proxy cache are in memory; a restart drops live party state (persisted playback/members survive). No horizontal scaling.
 - **No server-side transcoding** or remuxing; MKV/AVI/HEVC/DTS etc. may not play in browsers. Encode library files as MP4 H.264/AAC.
 - `NEXUS_MODE` is informational; modes differ only by deployment (compose files).
 - The `jobs` table exists but the scheduler is in-process (jobs are not persisted or distributed).
-- Co-host role exists in the data model, but there is no way to assign it yet.
-- The `presence` WebSocket message is defined but not emitted.
 - Permissions `party.moderate`, `users.manage_admins`, `platform.use` are defined but not separately enforced (guests can use everything except creating parties).
 - Background football polling uses the Asia/Riyadh day boundaries; users in other time zones still get correct per-request day views.
-- **API-Football quota:** the background tick refreshes 3 days every 15 minutes when idle, which can exceed the free 100 requests/day; quota errors returned in a 200 response body are not detected as failures. Enable that provider only if needed, and watch *Admin → Infrastructure → API usage*.
-- Match event ids from real providers are index-based; if a provider removes or reorders events (e.g. a goal is annulled), a duplicate goal notification is possible.
-- Goal notifications are tagged with the scoring team only; a fan following just the conceding team (football scope "favorites") does not get that goal notification unless they follow the competition or use scope "all".
-- Spoiler protection suppresses spoiler-type notifications entirely (they are not sent later with spoiler-free text).
-- Digest caveats: the digest notification itself is subject to the user's type settings (`football.daily_digest` is off by default) and digest mode; football digest time is off by default, so digest-routed football items otherwise remain only in notification history.
-- Daily limit counts the last rolling 24 hours, not the calendar day.
-- Scheduled parties activated more than 6 h after creation can be closed by the abandoned-party sweep within 30 minutes if nobody has joined yet.
-- SSRF protection for addon URLs checks DNS before fetching (small DNS-rebinding window); acceptable for logged-in friends only.
-- Backups need `pg_dump`/`pg_restore`/`psql` binaries available to the app; restore simulation needs CREATEDB rights. Real restore is CLI-only. The backup scheduler hour is server-local time (UTC in Docker). The database URL (with password) is passed to `pg_dump` on the command line.
-- The audit log is never pruned automatically.
+- API-Football: NEXUS+ caps itself at 90 requests/UTC day and polls hourly when no match is live; with many live matches at once, the cap can be reached and data goes stale (shown as stale) until the next day.
+- Spoiler protection suppresses spoiler-type notifications entirely (not re-sent later with spoiler-free text) — a deliberate choice: even "match update" reveals a goal.
+- Daily notification limit counts the last rolling 24 hours, not the calendar day.
+- Backups need `pg_dump`/`pg_restore`/`psql` (included in the Docker image); restore simulation needs CREATEDB rights. Real restore is CLI-only.
 - Search history and watch history are disabled together by the single `historyEnabled` switch.
-- When the bot is running, any Discord user who interacts with it gets a `pending` account record (no access until approved).
-- The first slash command used by a not-yet-onboarded user shows the welcome panel instead of running the command.
-- Web app, PWA service worker, end-to-end tests, Docker images and setup wizard are being completed in parallel to this release (see [PROGRESS.md](PROGRESS.md)).
+- Rate limits: 600 API requests/minute per signed-in user, 120/minute per IP for anonymous requests.
+
+## Not verified in the build environment
+
+Built and tested in a sandbox without access to the user's Discord, server or keys. These parts are implemented against the official documentation but have **not been exercised against the real services**: Discord OAuth login, the Embedded App SDK inside the Discord client, bot slash commands/DMs/announcements/temporary rooms, TMDB, football-data.org, API-Football, Real-Debrid, real Web Push delivery to a phone, and Caddy's real certificate issuance. The Docker image's `apt-get` step could not run there (Debian mirrors blocked); everything else in the image was built and the full compose stack (PostgreSQL + app + Caddy with a local certificate) was started and answered over HTTPS.

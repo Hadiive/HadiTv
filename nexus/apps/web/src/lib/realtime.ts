@@ -4,7 +4,7 @@ import { getBearer } from './api';
 type Handler = (m: ServerMessage) => void;
 
 /**
- * One WebSocket per tab: presence, notifications and party sync. Only control
+ * One WebSocket per tab: notifications and party sync. Only control
  * messages travel here — never video. Reconnects with backoff and re-joins parties.
  */
 class Realtime {

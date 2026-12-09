@@ -199,7 +199,8 @@ Defined in `packages/shared/src/party.ts`; implemented in `routes/social.ts` and
 | `party.vote.start` | `partyId, kind: seek|skip_episode|change_content|pick_content, payload, options?` | One open vote per kind, max 3 open; 60 s TTL; pass at strict majority of connected members. |
 | `party.vote.cast` | `partyId, voteId, option` | `yes`/`no` or an option id. |
 | `party.transfer` | `partyId, userId` | Host only; target must be connected. |
-| `party.kick` | `partyId, userId` | Host/co-host; bans from that party. |
+| `party.role` | `partyId, userId, role: cohost|member` | Host only; promote/demote a member (co-hosts can control playback, run ready checks and remove members). |
+| `party.kick` | `partyId, userId` | Host/co-host (a co-host cannot remove another co-host); bans from that party. |
 | `party.content` | `partyId, titleId, season?, episode?` | Host/co-host; in democracy mode members start a `change_content` vote. Resets playback to lobby. |
 | `party.source` | `partyId, hasSource` | Tells others whether you have a compatible authorised source. |
 | `party.end` | `partyId` | Host only. |
@@ -217,4 +218,3 @@ Defined in `packages/shared/src/party.ts`; implemented in `routes/social.ts` and
 | `party.readycheck` | `partyId, by` |
 | `party.ended` / `party.kicked` | `partyId` |
 | `notification` | `{id, title, body, category, link, createdAt}` (live in-app delivery) |
-| `presence` | `online[]` — declared in the protocol but **not emitted** by the current server |

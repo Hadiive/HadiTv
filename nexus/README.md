@@ -12,7 +12,7 @@ NEXUS+ is a private, self-hosted entertainment platform for a small group of fri
 |---|---|
 | `packages/shared` | Pure TypeScript shared by server and web: notification engine and event catalogue, sync math, search, recommendations, media compatibility, RBAC, zod schemas, realtime protocol types. |
 | `apps/server` | Fastify 5 + PostgreSQL (Drizzle) API, WebSocket hub, discord.js bot, scheduler, backups. |
-| `apps/web` | React 19 + Vite web app / PWA / Discord Activity client (in progress). |
+| `apps/web` | React 19 + Vite web app / PWA / Discord Activity client. |
 | `docs/` | All documentation. |
 
 ## Quick start
@@ -27,7 +27,9 @@ node scripts/setup.mjs        # setup wizard: writes .env (incl. a random APP_SE
 ### Production (Docker)
 
 ```bash
-docker compose up -d          # app + PostgreSQL + Caddy (automatic HTTPS)
+docker compose up -d --build  # app + PostgreSQL + Caddy (automatic HTTPS)
+# media mode (your own licensed files in ./media):
+docker compose -f docker-compose.yml -f docker-compose.media.yml up -d --build
 ```
 
 See [docs/VPS_SETUP_AR.md](docs/VPS_SETUP_AR.md) (Arabic, step by step) and [docs/DISCORD_SETUP_AR.md](docs/DISCORD_SETUP_AR.md).
@@ -48,8 +50,9 @@ In development, if `DISCORD_CLIENT_ID` is not set, the server enables **dev logi
 
 ```bash
 pnpm typecheck        # all packages
+pnpm lint             # ESLint
 pnpm test             # unit (shared) + integration (server, needs PostgreSQL: TEST_DATABASE_URL)
-pnpm test:e2e         # end-to-end (web, in progress)
+pnpm test:e2e         # end-to-end (needs `pnpm build` + ffmpeg)
 pnpm build            # web then server (server bundles to apps/server/dist)
 pnpm db:migrate       # apply migrations (also applied automatically at boot)
 pnpm discord:register # register slash commands globally (or: -- --guild <id>)

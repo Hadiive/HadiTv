@@ -12,7 +12,7 @@ NEXUS+ is a private entertainment platform (cinema, watch parties, football cent
   - `providers/**` — pluggable data sources behind `ProviderRegistry` (circuit breaker per provider).
   - `bot/*` — discord.js bridge, slash command definitions, interaction handlers, registration CLI.
   - `db/schema.ts` — Drizzle schema; migrations in `apps/server/drizzle/`.
-- `apps/web` — React 19 + Vite client (web, PWA, Discord Activity). Being written in parallel.
+- `apps/web` — React 19 + Vite client (web, PWA, Discord Activity). `src/lib` (api, env/Discord adapter, realtime, router, i18n `useT()` — stable per locale), `src/pages`, `e2e/run.mjs`.
 - `docs/` — documentation. Keep it in sync with code.
 
 ## Commands
@@ -55,5 +55,6 @@ pnpm discord:register [-- --guild <id>]
 
 - Realtime state (party live state, sockets, votes, countdown timers) is in-memory in a single process: do not scale horizontally without redesign.
 - `NEXUS_MODE` is currently informational only (shown in admin/status).
-- Tests use fixed scratch paths in `apps/server/test/helpers.ts` for `BACKUP_DIR` / `MEDIA_DIR`; adjust for your machine if needed.
+- Server test files run sequentially (shared test DB). E2E needs `pnpm build` first and `ffmpeg` on PATH.
+- In React effects, depend on stable values only; `pnpm lint` runs `react-hooks/exhaustive-deps`.
 - Global slash-command updates can take time to propagate; use `--guild <id>` while testing (the Activity entry-point command is global-only).

@@ -846,6 +846,14 @@ function PartyPanel({ party, chat, myRole, onHide }: { party: PartyView; chat: C
       {manage && isHost && (
         <div className="row-flex" style={{ padding: '8px 14px', borderBottom: '1px solid var(--line)' }}>
           <button className="btn sm" onClick={() => { rt.send({ t: 'party.transfer', partyId: pid, userId: manage }); setManage(null); }}>👑 {t('نقل الاستضافة', 'Make host')}</button>
+          {(() => {
+            const isCo = party.members.find((m) => m.userId === manage)?.role === 'cohost';
+            return (
+              <button className="btn sm" data-testid="toggle-cohost" onClick={() => { rt.send({ t: 'party.role', partyId: pid, userId: manage, role: isCo ? 'member' : 'cohost' }); setManage(null); }}>
+                ⭐ {isCo ? t('إلغاء المشرف المساعد', 'Remove co-host') : t('مشرف مساعد', 'Make co-host')}
+              </button>
+            );
+          })()}
           <button className="btn sm danger" onClick={() => { rt.send({ t: 'party.kick', partyId: pid, userId: manage }); setManage(null); }}>{t('إخراج', 'Remove')}</button>
         </div>
       )}

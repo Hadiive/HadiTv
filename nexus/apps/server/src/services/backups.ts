@@ -140,9 +140,14 @@ export class BackupService {
     if (!b) return { ok: false, detail: 'not found' };
     const v = await this.verify(id);
     if (!v.ok) return v;
-    await this.create('pre_restore');
+    const safety = await this.create('pre_restore');
+    if (safety.status === 'failed') return { ok: false, detail: 'could not take a safety backup first; restore cancelled' };
+    // The backups table is part of the dump being restored: remember the catalogue of files that exist on disk
+    // now (including the safety backup just taken) and put it back afterwards, so no backup is "forgotten".
+    const catalogue = await this.db.select().from(s.backups);
     const r = await run('pg_restore', ['--clean', '--if-exists', '--no-owner', '--no-privileges', `--dbname=${this.databaseUrl}`, this.fileOf(b.file)]);
-    return { ok: r.code === 0, detail: r.code === 0 ? 'restored' : r.err.slice(0, 300) };
+    await this.db.insert(s.backups).values(catalogue).onConflictDoNothing().catch(() => undefined);
+    return { ok: r.code === 0, detail: r.code === 0 ? `restored (safety backup: ${safety.file})` : r.err.slice(0, 300) };
   }
 
   async enforceRetention(): Promise<number> {

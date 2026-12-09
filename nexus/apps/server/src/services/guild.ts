@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, isNull, lte } from 'drizzle-orm';
+import { and, count, desc, eq, gte, isNull, lte, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DB } from '../db/client.js';
 import * as s from '../db/schema.js';
@@ -94,7 +94,8 @@ export class GuildService {
       const used = await this.db
         .select({ c: count() })
         .from(s.announcements)
-        .where(and(eq(s.announcements.guildId, input.guildId), eq(s.announcements.mentionEveryone, true), gte(s.announcements.createdAt, new Date(Date.now() - 86_400_000))));
+        .where(and(eq(s.announcements.guildId, input.guildId), eq(s.announcements.mentionEveryone, true), notInArray(s.announcements.status, ['failed', 'cancelled']), gte(s.announcements.createdAt, new Date(Date.now() - 86_400_000))));
+      // Failed or cancelled announcements pinged nobody, so they do not use up the daily allowance.
       if ((used[0]?.c ?? 0) >= cfg.everyoneDailyLimit) throw forbidden('daily @everyone limit reached');
     }
     const [row] = await this.db

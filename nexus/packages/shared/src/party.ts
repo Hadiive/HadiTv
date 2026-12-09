@@ -62,6 +62,7 @@ export type ClientMessage =
   | { t: 'party.vote.cast'; partyId: string; voteId: string; option: string }
   | { t: 'party.transfer'; partyId: string; userId: string }
   | { t: 'party.kick'; partyId: string; userId: string }
+  | { t: 'party.role'; partyId: string; userId: string; role: 'cohost' | 'member' }
   | { t: 'party.content'; partyId: string; titleId: string; season?: number | null; episode?: number | null }
   | { t: 'party.source'; partyId: string; hasSource: boolean }
   | { t: 'party.end'; partyId: string };
@@ -77,7 +78,6 @@ export type ServerMessage =
   | { t: 'party.readycheck'; partyId: string; by: string }
   | { t: 'party.ended'; partyId: string }
   | { t: 'party.kicked'; partyId: string }
-  | { t: 'notification'; notification: { id: string; title: string; body: string; category: string; link?: string | null; createdAt: string } }
-  | { t: 'presence'; online: string[] };
+  | { t: 'notification'; notification: { id: string; title: string; body: string; category: string; link?: string | null; createdAt: string } };
 
 export const ALLOWED_REACTIONS = ['😂', '😮', '😱', '❤️', '🔥', '👏', '😢', '⚽', '🍿', '👀'] as const;

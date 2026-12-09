@@ -425,6 +425,7 @@ export class PartyService {
     const p = await this.get(partyId);
     this.assertConnected(p, userId);
     if (!p.chatEnabled) throw forbidden('chat disabled');
+    // eslint-disable-next-line no-control-regex -- stripping control characters is the point
     const clean = text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 500);
     if (!clean) return;
     if (this.rateLimited(partyId, `${userId}:chat`, 5, 5000)) throw forbidden('slow down');
@@ -531,11 +532,26 @@ export class PartyService {
     await this.broadcastState(partyId);
   }
 
+  /** Host promotes a member to co-host (can control playback, ready checks, kick members) or demotes them. */
+  async setRole(partyId: string, userId: string, target: string, role: 'cohost' | 'member') {
+    const p = await this.get(partyId);
+    if (p.hostId !== userId) throw forbidden('host only');
+    if (target === p.hostId) throw badRequest('the host keeps the host role; use transfer');
+    const res = await this.db
+      .update(s.partyMembers)
+      .set({ role })
+      .where(and(eq(s.partyMembers.partyId, partyId), eq(s.partyMembers.userId, target), eq(s.partyMembers.banned, false)))
+      .returning({ userId: s.partyMembers.userId });
+    if (!res.length) throw badRequest('not a member of this party');
+    await this.broadcastState(partyId);
+  }
+
   async kick(partyId: string, userId: string, target: string) {
     const p = await this.get(partyId);
     const role = await this.role(p, userId);
     if (role !== 'host' && role !== 'cohost') throw forbidden('host only');
     if (target === p.hostId) throw forbidden('cannot kick the host');
+    if (role === 'cohost' && (await this.role(p, target)) === 'cohost') throw forbidden('only the host can remove a co-host');
     await this.db.update(s.partyMembers).set({ banned: true, leftAt: new Date() }).where(and(eq(s.partyMembers.partyId, partyId), eq(s.partyMembers.userId, target)));
     this.hub.kickFromParty(partyId, target);
     await this.broadcastState(partyId);

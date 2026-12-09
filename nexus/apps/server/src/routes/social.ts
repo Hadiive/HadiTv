@@ -144,7 +144,7 @@ export function partyRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 }
 
-/** WebSocket endpoint: auth → presence → party sync. */
+/** WebSocket endpoint: auth → notifications + party sync. */
 export function realtimeRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/ws', { websocket: true }, (socket, req) => {
     const sock = socket as unknown as Socket & { on: (e: string, cb: (...a: unknown[]) => void) => void; ping: () => void };
@@ -249,6 +249,9 @@ export function realtimeRoutes(app: FastifyInstance, ctx: Ctx) {
               break;
             case 'party.transfer':
               await ctx.parties.transferHost(pid, uid, String(msg.userId));
+              break;
+            case 'party.role':
+              await ctx.parties.setRole(pid, uid, String(msg.userId), msg.role === 'cohost' ? 'cohost' : 'member');
               break;
             case 'party.kick':
               await ctx.parties.kick(pid, uid, String(msg.userId));
