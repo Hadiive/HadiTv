@@ -131,8 +131,10 @@ export class CatalogService {
     const imdbId = title.source === 'demo' ? null : await this.imdbId(title.id);
     const ctx = { userId, title, imdbId, season, episode };
     const errors: string[] = [];
+    // The user's own library files come first: they are always playable here (no external host, no licence doubt).
+    const providers = [...this.providers.streams()].sort((a, b) => Number(b.id === 'personal-library') - Number(a.id === 'personal-library'));
     const lists = await Promise.all(
-      this.providers.streams().map(async (p: StreamProvider) => {
+      providers.map(async (p: StreamProvider) => {
         try {
           return await this.providers.call(p.id, () => p.streams(ctx));
         } catch (err) {

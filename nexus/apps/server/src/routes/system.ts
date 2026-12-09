@@ -83,7 +83,7 @@ export function systemRoutes(app: FastifyInstance, ctx: Ctx) {
     name: 'NEXUS+',
     mode: ctx.cfg.NEXUS_MODE,
     discordClientId: ctx.cfg.DISCORD_CLIENT_ID ?? null,
-    activityUrlMappings: (process.env.ACTIVITY_URL_MAPPINGS ?? '')
+    activityUrlMappings: ctx.cfg.ACTIVITY_URL_MAPPINGS
       .split(',')
       .map((p) => p.trim())
       .filter(Boolean)

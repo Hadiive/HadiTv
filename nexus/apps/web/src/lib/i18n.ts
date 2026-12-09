@@ -5,10 +5,15 @@ export type Locale = 'ar' | 'en';
 export const LocaleContext = createContext<Locale>('ar');
 
 /** `t('عربي', 'English')`: strings live next to the UI that uses them, so nothing can go missing. */
-export function useT() {
-  const locale = useContext(LocaleContext);
+function makeT(locale: Locale) {
   const t = (ar: string, en: string) => (locale === 'ar' ? ar : en);
   return Object.assign(t, { locale, l: (v: { ar: string; en: string } | undefined | null) => (v ? v[locale] : '') });
+}
+// One stable function per locale: components list `t` in effect deps, so it must not change identity per render.
+const TS = { ar: makeT('ar'), en: makeT('en') };
+
+export function useT() {
+  return TS[useContext(LocaleContext)];
 }
 
 export function applyLocale(locale: Locale) {

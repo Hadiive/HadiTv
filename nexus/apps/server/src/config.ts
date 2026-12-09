@@ -27,6 +27,8 @@ const schema = z.object({
   DISCORD_BOT_TOKEN: z.string().optional(),
   DISCORD_GUILD_ID: z.string().optional(),
   DISCORD_ENABLE_BOT: bool,
+  /** Extra Discord proxy URL mappings for the Activity, e.g. "/img=image.tmdb.org" (comma separated). */
+  ACTIVITY_URL_MAPPINGS: z.string().default(''),
 
   OWNER_DISCORD_IDS: z.string().default(''),
   ACCESS_MODE: z.enum(['allowlist', 'open', 'guild']).default('allowlist'),
@@ -63,7 +65,8 @@ export type Config = z.infer<typeof schema> & {
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = schema.parse(env);
+  // `KEY=` in .env / compose means "not set".
+  const parsed = schema.parse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')));
   const isProd = parsed.NODE_ENV === 'production';
   let secret: Buffer;
   let secretIsEphemeral = false;

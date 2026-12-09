@@ -1,0 +1,10 @@
+# Overlay for "media" mode: mounts ./media (your own, licensed files) read-only into the app.
+#   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d --build
+# Add files in Admin → Providers → "Add media file". Paths are relative to ./media.
+services:
+  app:
+    environment:
+      NEXUS_MODE: media
+    volumes:
+      - ${MEDIA_HOST_DIR:-./media}:/data/media:ro
+    mem_limit: ${APP_MEM_LIMIT:-1g}

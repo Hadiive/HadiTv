@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs';
 import { loadConfig } from './config.js';
+
+// Local runs (pnpm dev / start) read the repo-root .env; under Docker the variables come from compose.
+for (const f of ['.env', '../../.env']) if (existsSync(f)) { process.loadEnvFile(f); break; }
 import { buildApp } from './app.js';
 
 const cfg = loadConfig();

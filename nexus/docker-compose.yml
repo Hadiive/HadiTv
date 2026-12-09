@@ -1,0 +1,74 @@
+# NEXUS+ — "lightweight" mode: app + PostgreSQL + Caddy (automatic HTTPS).
+#   docker compose up -d --build
+# "media" mode (serve your own licensed files from ./media):
+#   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d --build
+# Values come from .env (create it with: node scripts/setup.mjs).
+
+name: nexus
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nexus
+      POSTGRES_DB: nexus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run node scripts/setup.mjs first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Small VPS friendly; raise for bigger machines.
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=40"]
+    networks: [internal]
+
+  app:
+    build: .
+    image: nexus-plus:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://nexus:${POSTGRES_PASSWORD}@db:5432/nexus
+      NEXUS_MODE: ${NEXUS_MODE:-lightweight}
+      TRUST_PROXY: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - backups:/data/backups
+    mem_limit: ${APP_MEM_LIMIT:-768m}
+    networks: [internal, web]
+    # not published: only Caddy talks to it
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env (e.g. nexus.example.com)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [web]
+
+volumes:
+  pgdata:
+  backups:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    internal: true
+  web:

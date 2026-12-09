@@ -1,0 +1,16 @@
+# Caddy obtains and renews HTTPS certificates for $DOMAIN automatically.
+# DNS for $DOMAIN must point at this server and ports 80/443 must be open.
+{$DOMAIN} {
+	encode zstd gzip
+	# Plain proxy: WebSockets (parties/realtime) and video Range requests pass through.
+	# One upstream: during an app restart, wait for it (up to 30s) instead of answering 503.
+	reverse_proxy app:8080 {
+		lb_try_duration 30s
+		lb_try_interval 500ms
+	}
+	header -Server
+	log {
+		output stdout
+		format console
+	}
+}

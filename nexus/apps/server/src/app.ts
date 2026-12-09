@@ -187,7 +187,6 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
     hsts: cfg.isProd ? undefined : false,
   });
   await app.register(compress, { global: true, encodings: ['br', 'gzip'], threshold: 1024 });
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute', allowList: (req) => req.url === '/api/health' });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
   app.setErrorHandler((err, req, reply) => {
@@ -199,6 +198,15 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   });
 
   registerAuth(app, ctx);
+  // After auth so limits are per signed-in user (friends behind one home NAT share an IP), else per IP.
+  // Static assets are not limited.
+  await app.register(rateLimit, {
+    hook: 'preHandler',
+    max: (req) => (req.user ? 600 : 120),
+    timeWindow: '1 minute',
+    keyGenerator: (req) => (req.user ? `u:${req.user.id}` : `ip:${req.ip}`),
+    allowList: (req) => req.url === '/api/health' || !(req.url.startsWith('/api/') || req.url.startsWith('/ws')),
+  });
   authRoutes(app, ctx);
   meRoutes(app, ctx);
   catalogRoutes(app, ctx);
@@ -216,8 +224,9 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
       root: webDist,
       wildcard: false,
       setHeaders: (res, file) => {
-        const raw = res as unknown as { setHeader(k: string, v: string): void };
-        raw.setHeader('cache-control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+        // @fastify/static 11 passes the Fastify reply here (not the raw ServerResponse).
+        const r = res as unknown as { header(k: string, v: string): unknown };
+        r.header('cache-control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
       },
     });
     app.setNotFoundHandler((req, reply) => {
