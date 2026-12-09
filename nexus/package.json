@@ -1,0 +1,28 @@
+{
+  "name": "nexus-plus",
+  "private": true,
+  "version": "0.1.0",
+  "description": "NEXUS+ — Your Friends. Your Cinema. Your Stadium.",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "pnpm -r --parallel --filter ./apps/* dev",
+    "build": "pnpm --filter @nexus/web build && pnpm --filter @nexus/server build",
+    "start": "pnpm --filter @nexus/server start",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "test": "pnpm -r test",
+    "test:e2e": "node apps/web/e2e/run.mjs",
+    "db:migrate": "pnpm --filter @nexus/server db:migrate",
+    "db:generate": "pnpm --filter @nexus/server db:generate",
+    "discord:register": "pnpm --filter @nexus/server discord:register"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "eslint": "^9.39.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.48.0",
+    "globals": "^16.5.0"
+  }
+}

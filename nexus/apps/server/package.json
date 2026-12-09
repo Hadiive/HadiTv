@@ -1,0 +1,43 @@
+{
+  "name": "@nexus/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/index.ts",
+    "build": "node build.mjs",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate-cli.ts",
+    "discord:register": "tsx src/bot/register-cli.ts",
+    "backup": "tsx src/services/backup-cli.ts"
+  },
+  "dependencies": {
+    "@fastify/compress": "^9.3.1",
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/helmet": "^13.0.2",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.2.0",
+    "@nexus/shared": "workspace:*",
+    "discord.js": "^14.28.1",
+    "drizzle-orm": "^0.45.0",
+    "fastify": "^5.6.1",
+    "pg": "^8.16.3",
+    "web-push": "^4.0.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/pg": "^8.15.6",
+    "@types/web-push": "^3.6.4",
+    "@types/ws": "^8.18.1",
+    "drizzle-kit": "^0.31.6",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
