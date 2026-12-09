@@ -68,9 +68,10 @@ export class FootballDataProvider implements FootballProvider {
 
   private toMatch(m: FdMatch): Match {
     const teamId = (id: number) => (id === m.homeTeam.id ? `fd:t:${m.homeTeam.id}` : `fd:t:${m.awayTeam.id}`);
+    const seen = new Map<string, number>();
     const events: MatchEvent[] = [
-      ...(m.goals ?? []).map((g, i) => ({
-        id: `fd:${m.id}:g${i}:${g.minute}`,
+      ...(m.goals ?? []).map((g) => ({
+        id: stableEventId(`fd:${m.id}`, seen, [g.minute, g.injuryTime ?? 0, 'goal', g.team.id, g.scorer?.name ?? '']),
         minute: g.minute,
         extra: g.injuryTime ?? undefined,
         type: (g.type === 'OWN' ? 'own_goal' : g.type === 'PENALTY' ? 'penalty_goal' : 'goal') as MatchEvent['type'],
@@ -78,15 +79,15 @@ export class FootballDataProvider implements FootballProvider {
         player: g.scorer?.name,
         assist: g.assist?.name,
       })),
-      ...(m.bookings ?? []).map((b, i) => ({
-        id: `fd:${m.id}:b${i}:${b.minute}`,
+      ...(m.bookings ?? []).map((b) => ({
+        id: stableEventId(`fd:${m.id}`, seen, [b.minute, 'card', b.card, b.team.id, b.player.name]),
         minute: b.minute,
         type: (b.card === 'RED' || b.card === 'YELLOW_RED' ? 'red' : 'yellow') as MatchEvent['type'],
         teamId: teamId(b.team.id),
         player: b.player.name,
       })),
-      ...(m.substitutions ?? []).map((s, i) => ({
-        id: `fd:${m.id}:s${i}:${s.minute}`,
+      ...(m.substitutions ?? []).map((s) => ({
+        id: stableEventId(`fd:${m.id}`, seen, [s.minute, 'sub', s.team.id, s.playerIn.name]),
         minute: s.minute,
         type: 'substitution' as const,
         teamId: teamId(s.team.id),
@@ -208,17 +209,36 @@ export class ApiFootballProvider implements FootballProvider {
   readonly rateLimit = '100 req/day (free)';
   readonly coverage = AF_DEFAULT_LEAGUES.map((l) => `af:c:${l}`);
   readonly livePollSeconds = 300; // protect the daily quota
+  /** Non-live schedules change rarely: refresh at most hourly (≈24 calls/day for "today"). */
+  readonly idlePollSeconds = 3600;
+  /** Keep a safety margin under the free 100 calls/day; beyond it the cache serves the last data. */
+  readonly dailyBudget = 90;
+  private used = { day: '', n: 0 };
 
   constructor(private readonly key: string | undefined, private readonly leagues = AF_DEFAULT_LEAGUES) {}
+  budgetLeft() {
+    const day = new Date().toISOString().slice(0, 10);
+    return this.used.day === day ? this.dailyBudget - this.used.n : this.dailyBudget;
+  }
   configured() {
     return !!this.key;
   }
   handles(id: string) {
     return id.startsWith('af:');
   }
-  private get<T>(path: string) {
+  private async get<T>(path: string) {
     if (!this.key) throw new Error('API-Football not configured');
-    return fetchJson<{ response: T; errors?: unknown }>(`https://v3.football.api-sports.io${path}`, { headers: { 'x-apisports-key': this.key }, timeoutMs: 10_000 }).then((r) => r.response);
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.used.day !== day) this.used = { day, n: 0 };
+    if (this.used.n >= this.dailyBudget) throw new Error('API-Football daily budget reached — serving cached data until tomorrow (UTC)');
+    this.used.n++;
+    const r = await fetchJson<{ response: T; errors?: unknown }>(`https://v3.football.api-sports.io${path}`, { headers: { 'x-apisports-key': this.key }, timeoutMs: 10_000 });
+    // API-Football reports quota/auth problems with HTTP 200 + an `errors` object; treat them as failures
+    // so the cache keeps serving the last good data instead of caching "no matches".
+    const errs = r.errors;
+    const hasErrors = Array.isArray(errs) ? errs.length > 0 : !!errs && typeof errs === 'object' && Object.keys(errs).length > 0;
+    if (hasErrors) throw new Error(`API-Football error: ${JSON.stringify(errs).slice(0, 200)}`);
+    return r.response;
   }
   async healthCheck() {
     await this.get('/status');
@@ -230,13 +250,14 @@ export class ApiFootballProvider implements FootballProvider {
 
   private toMatch(f: AfFixture): Match {
     const tid = (id: number) => `af:t:${id}`;
-    const events: MatchEvent[] = (f.events ?? []).map((e, i) => {
+    const seen = new Map<string, number>();
+    const events: MatchEvent[] = (f.events ?? []).map((e) => {
       let type: MatchEvent['type'] = 'var';
       if (e.type === 'Goal') type = e.detail === 'Own Goal' ? 'own_goal' : e.detail === 'Penalty' ? 'penalty_goal' : e.detail === 'Missed Penalty' ? 'penalty_missed' : 'goal';
       else if (e.type === 'Card') type = e.detail.includes('Red') ? 'red' : 'yellow';
       else if (e.type === 'subst') type = 'substitution';
       else if (e.type === 'Var' && /goal (cancelled|disallowed)/i.test(e.detail)) type = 'goal_cancelled';
-      return { id: `af:${f.fixture.id}:e${i}:${e.time.elapsed}`, minute: e.time.elapsed, extra: e.time.extra ?? undefined, type, teamId: tid(e.team.id), player: e.player?.name, assist: e.assist?.name ?? undefined, detail: e.detail };
+      return { id: stableEventId(`af:${f.fixture.id}`, seen, [e.time.elapsed, e.time.extra ?? 0, e.type, e.detail, e.team.id, e.player?.name ?? '']), minute: e.time.elapsed, extra: e.time.extra ?? undefined, type, teamId: tid(e.team.id), player: e.player?.name, assist: e.assist?.name ?? undefined, detail: e.detail };
     });
     const home = f.lineups?.find((l) => l.team.id === f.teams.home.id);
     const away = f.lineups?.find((l) => l.team.id === f.teams.away.id);
@@ -315,4 +336,16 @@ export class ApiFootballProvider implements FootballProvider {
     const res = await this.get<Array<{ team: { id: number; name: string; logo?: string } }>>(`/teams?search=${encodeURIComponent(q)}`);
     return res.slice(0, 20).map((t) => this.teamRef(t.team));
   }
+}
+
+/**
+ * Event ids derived from the event's content (minute, type, team, player) rather than its
+ * position in the provider's list, so a provider reordering or removing events never makes
+ * an already-notified goal look new. Identical events get an occurrence suffix.
+ */
+export function stableEventId(prefix: string, seen: Map<string, number>, parts: Array<string | number>): string {
+  const key = parts.map((p) => String(p).toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, '-')).join(':');
+  const n = seen.get(key) ?? 0;
+  seen.set(key, n + 1);
+  return `${prefix}:${key}${n ? `#${n}` : ''}`;
 }

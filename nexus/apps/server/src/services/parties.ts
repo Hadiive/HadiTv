@@ -433,6 +433,8 @@ export class PartyService {
   }
 
   async setSource(partyId: string, userId: string, has: boolean) {
+    const p = await this.get(partyId);
+    this.assertConnected(p, userId);
     this.liveOf(partyId).sources.set(userId, has);
     await this.broadcastState(partyId);
   }
@@ -578,7 +580,8 @@ export class PartyService {
     const stale = await this.db
       .select()
       .from(s.parties)
-      .where(and(inArray(s.parties.status, ['lobby', 'playing', 'countdown']), sql`${s.parties.createdAt} < ${new Date(now - 6 * 3600_000)}`, isNull(s.parties.endedAt)));
+      .where(and(inArray(s.parties.status, ['lobby', 'playing', 'countdown']), // Age is measured from when the party was due to start, so a party scheduled far ahead isn't swept right after it opens.
+        sql`coalesce(${s.parties.scheduledAt}, ${s.parties.createdAt}) < ${new Date(now - 6 * 3600_000)}`, isNull(s.parties.endedAt)));
     let n = 0;
     for (const p of stale) {
       if (this.hub.partyConnected(p.id).length === 0) {

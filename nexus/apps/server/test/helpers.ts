@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { loadConfig } from '../src/config.js';
@@ -29,8 +31,8 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     DATABASE_URL: TEST_DB,
     APP_SECRET: Buffer.alloc(32, 7).toString('base64'),
     PUBLIC_URL: 'http://localhost:5173',
-    BACKUP_DIR: '/tmp/claude-0/s/754280899708/scratchpad/backups-test',
-    MEDIA_DIR: '/tmp/claude-0/s/754280899708/scratchpad/media-test',
+    BACKUP_DIR: path.join(os.tmpdir(), 'nexus-test-backups'),
+    MEDIA_DIR: path.join(os.tmpdir(), 'nexus-test-media'),
     DEV_LOGIN: 'true',
     ENABLE_DEMO_CONTENT: 'true',
     LOG_LEVEL: 'silent',

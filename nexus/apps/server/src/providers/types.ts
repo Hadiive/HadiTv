@@ -92,4 +92,6 @@ export interface FootballProvider extends Provider {
   handles(id: string): boolean;
   /** Recommended polling interval for live matches (seconds). */
   livePollSeconds: number;
+  /** Cache lifetime for a day's fixtures when nothing is live (seconds). Defaults to 15 minutes. */
+  idlePollSeconds?: number;
 }

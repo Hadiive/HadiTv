@@ -384,8 +384,13 @@ export class NotificationService {
       const minute = lp.hour * 60 + lp.minute;
       const dayKey = `${lp.year}-${lp.month}-${lp.day}`;
       const runs: Array<{ type: string; categories: string[]; key: string }> = [];
-      if (settings.digests.footballDailyAt && Math.abs(minute - parseHm(settings.digests.footballDailyAt)) < 1) runs.push({ type: 'football.daily_digest', categories: ['football'], key: `digest:football:${id}:${dayKey}` });
-      if (settings.digests.cinemaWeeklyDay === lp.weekday && Math.abs(minute - parseHm(settings.digests.cinemaWeeklyAt)) < 1) runs.push({ type: 'cinema.weekly_digest', categories: ['cinema', 'social', 'system'], key: `digest:cinema:${id}:${dayKey}` });
+      // A digest goes out once per local day at (or after) its time; the dedupe key makes the
+      // minute-by-minute check idempotent, so a skipped scheduler tick never loses a digest.
+      // Items routed to a digest without a configured time fall back to 21:00 / daily so nothing is stranded.
+      const footballAt = parseHm(settings.digests.footballDailyAt ?? '21:00');
+      const cinemaToday = settings.digests.cinemaWeeklyDay == null || settings.digests.cinemaWeeklyDay === lp.weekday;
+      if (minute >= footballAt) runs.push({ type: 'football.daily_digest', categories: ['football'], key: `digest:football:${id}:${dayKey}` });
+      if (cinemaToday && minute >= parseHm(settings.digests.cinemaWeeklyAt)) runs.push({ type: 'cinema.weekly_digest', categories: ['cinema', 'social', 'system'], key: `digest:cinema:${id}:${dayKey}` });
       for (const run of runs) {
         const pending = await this.db
           .select()
@@ -401,7 +406,10 @@ export class NotificationService {
           { type: run.type, dedupeKey: run.key, occurredAt: now.toISOString(), title: { ar: title, en: title }, body: { ar: lines.join('\n'), en: lines.join('\n') }, audience: [id], priority: 'normal', link: '/notifications' },
           now,
         );
-        if (!res.duplicate) {
+        if (res.duplicate) continue;
+        // Only retire the bundled items if the digest itself was actually stored for delivery.
+        const digestRow = await this.db.query.notifications.findFirst({ where: and(eq(s.notifications.userId, id), eq(s.notifications.dedupeKey, run.key)) });
+        if (digestRow && digestRow.status !== 'suppressed' && digestRow.status !== 'digest') {
           await this.db.update(s.notifications).set({ status: 'digested' }).where(inArray(s.notifications.id, pending.map((p) => p.id)));
           sent++;
         }

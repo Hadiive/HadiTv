@@ -92,7 +92,10 @@ export class FootballService {
       const prev = await this.cache.get<Match[]>(key);
       const live = prev?.value.some(isLiveish) ?? false;
       const soon = prev?.value.some((m) => m.status === 'scheduled' && Date.parse(m.kickoff) - Date.now() < 20 * 60_000 && Date.parse(m.kickoff) > Date.now() - 3 * 3600_000) ?? false;
-      const ttl = live ? p.livePollSeconds : soon ? Math.max(60, p.livePollSeconds) : 15 * 60;
+      const idle = p.idlePollSeconds ?? 15 * 60;
+      const isToday = date === localDate(new Date(), timezone);
+      // Other days change rarely: refresh them 3× less often than today.
+      const ttl = live ? p.livePollSeconds : soon ? Math.max(60, p.livePollSeconds) : isToday ? idle : idle * 3;
       try {
         const res = await this.cache.wrap(key, this.shedLoad ? ttl * 3 : ttl, () => this.providers.call(p.id, () => p.matchesByDate(date, timezone)), 7 * 86400);
         stale ||= res.stale;
@@ -296,7 +299,8 @@ export class FootballService {
         if (e.type === 'goal' || e.type === 'penalty_goal' || e.type === 'own_goal') {
           events.push({
             ...base('football.goal', `goal:${e.id}`, [`⚽ هدف لـ ${team}!`, `${e.player ?? ''} ${e.minute}' — ${vs}: ${score()}`], [`⚽ Goal for ${team}!`, `${e.player ?? ''} ${e.minute}' — ${vs}: ${score()}`], true),
-            subjects: { teamIds: [e.teamId], competitionId: m.competition.id, matchId: m.id },
+            // Both clubs' followers care about a goal in their match, not only the scoring side's.
+            subjects: { teamIds: [m.home.id, m.away.id], competitionId: m.competition.id, matchId: m.id },
           });
         } else if (e.type === 'goal_cancelled') {
           events.push(base('football.goal_cancelled', `nogoal:${e.id}`, [`❌ إلغاء هدف لـ ${team}`, `${e.detail ?? ''} — ${vs}`], [`❌ Goal disallowed for ${team}`, `${e.detail ?? ''} — ${vs}`], true));

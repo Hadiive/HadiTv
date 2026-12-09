@@ -88,6 +88,13 @@ describe('notification engine', () => {
     expect(d.title).toBe('تحديث مباراة');
   });
 
+  it('digests are delivered even when the digest type is off by default and the user is in digest mode', () => {
+    const e: NotificationEvent = { type: 'football.daily_digest', dedupeKey: 'digest:1', occurredAt: NOW.toISOString(), title: { ar: 'ملخص', en: 'Digest' }, body: { ar: '-', en: '-' }, audience: ['u1'] };
+    const p = baseProfile({ deliveryMode: { football: 'digest' }, dailyLimit: 1, sentToday: 5 });
+    expect(decide(e, p, NOW)).toMatchObject({ action: 'deliver', reason: 'digest' });
+    expect(decide(e, baseProfile({ mutedUntil: '2026-01-02T00:00:00Z' }), NOW).action).toBe('suppress');
+  });
+
   it('"only" rule restricts to a team', () => {
     const p = baseProfile({
       footballScope: 'all',

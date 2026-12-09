@@ -65,6 +65,19 @@ export function registerHandlers(client: Client, ctx: Ctx) {
 
   async function account(i: Interaction): Promise<{ user: UserRow; prefs: Preferences; locale: L } | null> {
     const u = i.user;
+    // Don't create accounts for every Discord user who happens to click a command:
+    // unknown users who aren't allowed in are told how to get access, and nothing is stored.
+    const known = await ctx.users.byDiscordId(u.id);
+    if (!known && !(await ctx.users.wouldAdmit(u.id))) {
+      const lang: L = i.locale?.startsWith('en') ? 'en' : 'ar';
+      if (i.isRepliable()) {
+        await i.reply({
+          content: t(lang, `🔒 NEXUS+ منصة خاصة. اطلب من المسؤول إضافتك (معرّفك: \`${u.id}\`) أو رابط دعوة، ثم سجّل الدخول من ${ctx.cfg.PUBLIC_URL}`, `🔒 NEXUS+ is private. Ask an admin to add you (your ID: \`${u.id}\`) or for an invite link, then sign in at ${ctx.cfg.PUBLIC_URL}`),
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      return null;
+    }
     const { user } = await ctx.users.upsertFromDiscord({ id: u.id, username: u.username, global_name: u.globalName, avatar: u.avatar, locale: i.locale });
     const prefs = await ctx.users.getPreferences(user.id);
     const locale = prefs.locale;
@@ -179,14 +192,8 @@ export function registerHandlers(client: Client, ctx: Ctx) {
     });
   }
 
-  async function handleCommand(i: ChatInputCommandInteraction) {
-    const acc = await account(i);
-    if (!acc) return;
+  async function runCommand(i: ChatInputCommandInteraction, acc: { user: UserRow; prefs: Preferences; locale: L }) {
     const { user, prefs, locale } = acc;
-    if (!user.onboarded && !['help', 'status', 'diagnose', 'admin'].includes(i.commandName)) {
-      await ctx.users.completeOnboarding(user.id);
-      return i.reply(onboardingPanel(locale, ctx.cfg.PUBLIC_URL));
-    }
     switch (i.commandName) {
       case 'cinema':
         return titleList(i, locale, undefined);
@@ -365,6 +372,16 @@ export function registerHandlers(client: Client, ctx: Ctx) {
         return i.reply(ep({ embeds: [new EmbedBuilder().setColor(COLORS.system).setTitle('🩺 /diagnose').setDescription(text)] }));
       }
     }
+  }
+
+  async function handleCommand(i: ChatInputCommandInteraction) {
+    const acc = await account(i);
+    if (!acc) return;
+    const first = !acc.user.onboarded && !['help', 'status', 'diagnose', 'admin'].includes(i.commandName);
+    if (first) await ctx.users.completeOnboarding(acc.user.id);
+    await runCommand(i, acc);
+    // First use: run the command they asked for, then show the welcome panel as a private follow-up.
+    if (first && (i.replied || i.deferred)) await i.followUp(onboardingPanel(acc.locale, ctx.cfg.PUBLIC_URL)).catch(() => undefined);
   }
 
   async function handleComponent(i: ButtonInteraction | AnySelectMenuInteraction) {

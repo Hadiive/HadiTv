@@ -11,7 +11,7 @@ export function notificationRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/api/notifications', async (req) => {
     const u = requireUser(req);
-    const q = parse(z.object({ unread: z.coerce.boolean().optional(), before: z.string().datetime().optional() }), req.query);
+    const q = parse(z.object({ unread: z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1').optional(), before: z.string().datetime().optional() }), req.query);
     return ctx.notifications.inbox(u.id, { unreadOnly: q.unread, before: q.before ? new Date(q.before) : undefined });
   });
 

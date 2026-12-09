@@ -1,0 +1,64 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import * as s from '../src/db/schema.js';
+import { stableEventId } from '../src/providers/football/real.js';
+import { createTestApp, type TestApp } from './helpers.js';
+
+let t: TestApp;
+let owner: { token: string; userId: string };
+let omar: { token: string; userId: string };
+
+beforeAll(async () => {
+  t = await createTestApp();
+  owner = await t.login('owner');
+  omar = await t.login('omar');
+}, 60_000);
+afterAll(async () => t?.app.close());
+
+describe('regressions', () => {
+  it('match event ids do not depend on list position', () => {
+    const a = new Map<string, number>();
+    const b = new Map<string, number>();
+    const goal1 = [12, 0, 'goal', 5, 'Salem'];
+    const goal2 = [70, 0, 'goal', 7, 'Ali'];
+    const first = [stableEventId('fd:1', a, goal1), stableEventId('fd:1', a, goal2)];
+    const reordered = [stableEventId('fd:1', b, goal2), stableEventId('fd:1', b, goal1)];
+    expect(new Set(first)).toEqual(new Set(reordered));
+    expect(stableEventId('fd:1', a, goal1)).not.toBe(first[0]); // identical second event gets a suffix
+  });
+
+  it('unread=false is not coerced to true', async () => {
+    await t.api(owner.token, 'POST', '/api/notifications/test', { channels: ['in_app'] });
+    await t.api(owner.token, 'POST', '/api/notifications/read', { ids: 'all' });
+    const all = await t.api(owner.token, 'GET', '/api/notifications?unread=false');
+    const unread = await t.api(owner.token, 'GET', '/api/notifications?unread=true');
+    expect(all.json.items.length).toBeGreaterThan(0);
+    expect(unread.json.items.length).toBe(0);
+  });
+
+  it('a non-member cannot set the source flag of a party', async () => {
+    const r = await t.api(owner.token, 'POST', '/api/parties', { name: 'x', type: 'movie_night', visibility: 'friends', mode: 'host', titleId: null });
+    await expect(t.ctx.parties.setSource(r.json.id, omar.userId, false)).rejects.toThrow();
+  });
+
+  it('digest items are bundled and delivered, not lost', async () => {
+    // Put omar in football digest mode, then emit a football event that routes to the digest.
+    await t.api(omar.token, 'PATCH', '/api/notifications/settings', { deliveryMode: { football: 'digest' }, footballScope: 'all', types: { 'football.kickoff': { enabled: true, channels: ['in_app'] } } });
+    await t.ctx.notifications.emit({
+      type: 'football.kickoff',
+      dedupeKey: 'fixtest:kickoff:1',
+      occurredAt: new Date().toISOString(),
+      title: { ar: 'بداية المباراة', en: 'Kick-off' },
+      body: { ar: 'أ × ب', en: 'A v B' },
+      subjects: { teamIds: ['x', 'y'], matchId: 'demo:fix:1' },
+      audience: [omar.userId],
+    });
+    const before = await t.ctx.db.select().from(s.notifications).where(eq(s.notifications.userId, omar.userId));
+    expect(before.some((n) => n.status === 'digest')).toBe(true);
+    // 23:30 Riyadh — after the 21:00 fallback digest time.
+    await t.ctx.notifications.processDigests(new Date('2026-12-09T20:30:00Z'));
+    const after = await t.ctx.db.select().from(s.notifications).where(eq(s.notifications.userId, omar.userId));
+    expect(after.some((n) => n.type === 'football.daily_digest' && n.status === 'sent')).toBe(true);
+    expect(after.some((n) => n.status === 'digest')).toBe(false);
+  });
+});

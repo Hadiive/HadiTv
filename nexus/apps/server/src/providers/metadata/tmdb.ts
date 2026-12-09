@@ -64,7 +64,10 @@ export class TmdbProvider implements MetadataProvider {
   readonly attribution = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
   readonly rateLimit = '~40 req/s';
 
-  constructor(private readonly token: string | undefined) {}
+  constructor(
+    private readonly token: string | undefined,
+    private readonly region = 'SA',
+  ) {}
 
   configured() {
     return !!this.token;
@@ -129,7 +132,7 @@ export class TmdbProvider implements MetadataProvider {
     const page = opts.page ?? 1;
     const type: 'movie' | 'tv' = opts.kind === 'series' || opts.kind === 'anime' ? 'tv' : 'movie';
     let path: string;
-    const params: Record<string, string | number | undefined> = { language, page, region: 'SA' };
+    const params: Record<string, string | number | undefined> = { language, page, region: this.region };
     switch (list) {
       case 'trending':
         path = opts.kind ? `/trending/${type}/week` : '/trending/all/week';

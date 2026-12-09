@@ -7,9 +7,28 @@ import { desc, eq, lt } from 'drizzle-orm';
 import type { DB } from '../db/client.js';
 import * as s from '../db/schema.js';
 
+/**
+ * Runs a PostgreSQL client tool. Passwords embedded in connection URLs are moved into
+ * PGPASSWORD so they never appear in the process list (`ps`) or in error output.
+ */
 function run(cmd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<{ code: number; out: string; err: string }> {
+  const extra: NodeJS.ProcessEnv = {};
+  const safeArgs = args.map((a) => {
+    const m = /^(--dbname=)?(postgres(?:ql)?:\/\/.*)$/.exec(a);
+    if (!m) return a;
+    try {
+      const u = new URL(m[2]!);
+      if (u.password) {
+        extra.PGPASSWORD = decodeURIComponent(u.password);
+        u.password = '';
+      }
+      return `${m[1] ?? ''}${u.toString()}`;
+    } catch {
+      return a;
+    }
+  });
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { env: { ...process.env, ...env } });
+    const p = spawn(cmd, safeArgs, { env: { ...process.env, ...env, ...extra } });
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => (out += d));

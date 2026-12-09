@@ -71,6 +71,11 @@ export class UserService {
     return this.db.query.users.findFirst({ where: eq(s.users.discordId, discordId) });
   }
 
+  /** Whether a Discord user would be admitted straight away (owner / allowlist / open / guild mode). */
+  async wouldAdmit(discordId: string): Promise<boolean> {
+    return (await this.decideAccess(discordId, null)).status === 'active';
+  }
+
   private async decideAccess(discordId: string, inviteCode?: string | null): Promise<{ status: UserRow['status']; role: Role; via: string }> {
     if (this.cfg.owners.includes(discordId)) return { status: 'active', role: 'owner', via: 'owner' };
     const allowed = await this.db.query.allowlist.findFirst({ where: eq(s.allowlist.discordId, discordId) });

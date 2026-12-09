@@ -25,6 +25,8 @@ export interface EventTypeDef {
   footballScoped?: boolean;
   /** Minutes before kickoff (reminder events). */
   leadMinutes?: number;
+  /** A digest bundles notifications the user already chose to receive; it skips the per-type switch, digest mode and the daily limit. */
+  digest?: boolean;
 }
 
 const d = (
@@ -56,7 +58,7 @@ export const EVENT_TYPES: EventTypeDef[] = [
   d('cinema.party_started', 'cinema', 'بدء جلسة مشاهدة جماعية', 'Watch party started', { defaultEnabled: true }),
   d('cinema.party_invite', 'cinema', 'دعوة للمشاهدة', 'Watch invitation', { defaultEnabled: true, defaultChannels: ['in_app', 'discord_dm'], priority: 'high' }),
   d('cinema.movie_night_reminder', 'cinema', 'تذكير بليلة السينما', 'Movie night reminder', { defaultEnabled: true, defaultChannels: ['in_app', 'discord_dm'] }),
-  d('cinema.weekly_digest', 'cinema', 'ملخص أسبوعي للأفلام والمسلسلات', 'Weekly movies & series digest', { defaultEnabled: true, priority: 'low' }),
+  d('cinema.weekly_digest', 'cinema', 'ملخص أسبوعي للأفلام والمسلسلات', 'Weekly movies & series digest', { defaultEnabled: true, priority: 'low', digest: true }),
 
   // Football
   d('football.kickoff', 'football', 'بداية المباراة', 'Kick-off', { defaultEnabled: true, footballScoped: true }),
@@ -75,7 +77,7 @@ export const EVENT_TYPES: EventTypeDef[] = [
   d('football.postponed', 'football', 'تأجيل المباراة', 'Match postponed', { defaultEnabled: true, footballScoped: true, priority: 'high' }),
   d('football.rescheduled', 'football', 'تغيير موعد المباراة', 'Match rescheduled', { defaultEnabled: true, footballScoped: true }),
   d('football.broadcast_changed', 'football', 'تغيير القنوات الناقلة', 'Broadcast channels changed', { footballScoped: true, priority: 'low' }),
-  d('football.daily_digest', 'football', 'الملخص الرياضي اليومي', 'Daily football digest', { priority: 'low' }),
+  d('football.daily_digest', 'football', 'الملخص الرياضي اليومي', 'Daily football digest', { priority: 'low', digest: true }),
 
   // Social
   d('social.friend_party_started', 'social', 'بدأ أحد الأصدقاء جلسة مشاهدة', 'A friend started a watch party', { defaultEnabled: true }),

@@ -219,6 +219,8 @@ export function decide(e: NotificationEvent, profile: UserNotificationProfile, n
   if (e.expiresAt && new Date(e.expiresAt) <= now) return suppress('expired');
   if (profile.allOptionalDisabled) return suppress('all_optional_disabled');
 
+  // Spoiler events (goals, results…) are withheld entirely: even a vague "match update" mid-game gives a goal away.
+  // The `safe` wording is used for non-spoiler events (kick-off, line-ups) while protection is on.
   if (def.spoiler && spoilerOn) return suppress('spoiler_protection');
 
   const applicable = profile.rules.filter((r) => r.enabled && ruleAppliesToType(r, e.type, def.category));
@@ -234,7 +236,7 @@ export function decide(e: NotificationEvent, profile: UserNotificationProfile, n
   const pref = profile.types[e.type] ?? defaultTypePreference(e.type);
 
   if (!always) {
-    if (!pref.enabled) return suppress('type_disabled');
+    if (!pref.enabled && !def.digest) return suppress('type_disabled');
     const rel = isRelevant(e, profile);
     if (!rel.ok) return suppress(rel.reason ?? 'not_relevant');
   } else if (e.subjects?.actorUserId === profile.userId) {
@@ -271,6 +273,8 @@ export function decide(e: NotificationEvent, profile: UserNotificationProfile, n
   if (quietEnd && !(important && profile.quietHours.allowImportant)) {
     return deferUntil(quietEnd, 'quiet_hours');
   }
+
+  if (def.digest) return result('deliver', 'digest');
 
   if (profile.deliveryMode[def.category] === 'digest' && !important) return result('digest', 'digest_mode');
 

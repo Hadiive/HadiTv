@@ -1,3 +1,4 @@
+import { DEFAULT_TIMEZONE, localParts } from '@nexus/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -97,7 +98,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
 
   // Providers — every one optional, pluggable and switchable from the admin panel.
   if (cfg.demoContent) providers.register(new DemoMetadataProvider(), 300);
-  providers.register(new TmdbProvider(cfg.TMDB_READ_TOKEN), 10);
+  providers.register(new TmdbProvider(cfg.TMDB_READ_TOKEN, cfg.TMDB_REGION), 10);
   providers.register(new TvmazeProvider(), 50);
   if (cfg.demoContent) providers.register(new DemoStreamProvider(), 200);
   const library_ = new PersonalLibraryProvider(db, true);
@@ -248,14 +249,20 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
       everyMs: 24 * 3600_000,
       priority: 'secondary',
       // Keep event keys 30 days for idempotency, then prune.
-      run: async () => (await db.delete(s.events).where(and(isNotNull(s.events.processedAt), lt(s.events.createdAt, new Date(Date.now() - 30 * 86_400_000))))).rowCount,
+      run: async () => {
+        const ev = (await db.delete(s.events).where(and(isNotNull(s.events.processedAt), lt(s.events.createdAt, new Date(Date.now() - 30 * 86_400_000))))).rowCount;
+        // Audit log retention: 180 days.
+        const audit = (await db.delete(s.auditLog).where(lt(s.auditLog.createdAt, new Date(Date.now() - 180 * 86_400_000)))).rowCount;
+        return `${ev} events, ${audit} audit rows`;
+      },
     });
     scheduler.add({
       name: 'backups.daily',
       everyMs: 30 * 60_000,
       priority: 'core',
       run: async () => {
-        if (new Date().getHours() !== cfg.BACKUP_CRON_HOUR) return 'not now';
+        // BACKUP_CRON_HOUR is in the platform's default time zone (Asia/Riyadh), not the server's local clock.
+        if (localParts(new Date(), DEFAULT_TIMEZONE).hour !== cfg.BACKUP_CRON_HOUR) return 'not now';
         const latest = (await backups.list())[0];
         if (latest && Date.now() - latest.createdAt.getTime() < 20 * 3600_000) return 'already done';
         if (!(await backups.available())) return 'pg_dump unavailable';
