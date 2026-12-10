@@ -212,6 +212,8 @@ export const preferencesSchema = z.object({
   }),
   privacy: z.object({
     historyEnabled: z.boolean(),
+    /** Separate from watch history: remember recent searches. */
+    searchHistoryEnabled: z.boolean(),
     showActivity: z.boolean(),
     hideCurrentlyWatching: z.boolean(),
     useForGroupRecs: z.boolean(),
@@ -242,6 +244,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   },
   privacy: {
     historyEnabled: true,
+    searchHistoryEnabled: true,
     showActivity: true,
     hideCurrentlyWatching: false,
     useForGroupRecs: true,

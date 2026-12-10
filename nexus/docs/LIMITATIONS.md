@@ -43,13 +43,12 @@ Requires only PostgreSQL. In development (or with `ENABLE_DEMO_CONTENT=true`):
 - **No server-side transcoding** or remuxing; MKV/AVI/HEVC/DTS etc. may not play in browsers. Encode library files as MP4 H.264/AAC.
 - `NEXUS_MODE` is informational; modes differ only by deployment (compose files).
 - The `jobs` table exists but the scheduler is in-process (jobs are not persisted or distributed).
-- Permissions `party.moderate`, `users.manage_admins`, `platform.use` are defined but not separately enforced (guests can use everything except creating parties).
+- Guests can use everything except creating parties.
 - Background football polling uses the Asia/Riyadh day boundaries; users in other time zones still get correct per-request day views.
 - API-Football: NEXUS+ caps itself at 90 requests/UTC day and polls hourly when no match is live; with many live matches at once, the cap can be reached and data goes stale (shown as stale) until the next day.
 - Spoiler protection suppresses spoiler-type notifications entirely (not re-sent later with spoiler-free text) — a deliberate choice: even "match update" reveals a goal.
 - Daily notification limit counts the last rolling 24 hours, not the calendar day.
 - Backups need `pg_dump`/`pg_restore`/`psql` (included in the Docker image); restore simulation needs CREATEDB rights. Real restore is CLI-only.
-- Search history and watch history are disabled together by the single `historyEnabled` switch.
 - Rate limits: 600 API requests/minute per signed-in user, 120/minute per IP for anonymous requests.
 
 ## Not verified in the build environment

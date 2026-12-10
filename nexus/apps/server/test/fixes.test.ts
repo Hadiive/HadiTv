@@ -55,6 +55,30 @@ describe('regressions', () => {
     await expect(t.ctx.parties.control(id, omar.userId, { kind: 'pause', position: 2 })).rejects.toThrow();
   });
 
+  it('search history has its own switch, and turning it off forgets saved searches', async () => {
+    await t.api(omar.token, 'GET', '/api/search?q=sintel');
+    expect((await t.api(omar.token, 'GET', '/api/search/recent')).json.length).toBeGreaterThan(0);
+    await t.api(omar.token, 'PATCH', '/api/me/preferences', { privacy: { searchHistoryEnabled: false } });
+    expect((await t.api(omar.token, 'GET', '/api/search/recent')).json.length).toBe(0);
+    await t.api(omar.token, 'GET', '/api/search?q=bunny');
+    expect((await t.api(omar.token, 'GET', '/api/search/recent')).json.length).toBe(0);
+    const prefs = (await t.api(omar.token, 'GET', '/api/me/preferences')).json;
+    expect(prefs.privacy.historyEnabled).toBe(true); // watch history untouched
+  });
+
+  it('a platform moderator can kick and end a party they do not host; a member cannot', async () => {
+    const lina = await t.login('lina');
+    const sock = () => ({ readyState: 1, send: () => undefined, close: () => undefined }) as never;
+    const r = await t.api(owner.token, 'POST', '/api/parties', { name: 'mod', type: 'movie_night', visibility: 'friends', mode: 'host', titleId: 'demo:movie:sintel' });
+    const id = r.json.id as string;
+    await t.ctx.parties.join(id, owner.userId, sock());
+    await t.ctx.parties.join(id, omar.userId, sock());
+    await expect(t.ctx.parties.end(id, omar.userId)).rejects.toThrow();
+    await t.ctx.parties.kick(id, lina.userId, omar.userId);
+    await t.ctx.parties.end(id, lina.userId);
+    expect((await t.ctx.parties.get(id)).status).toBe('ended');
+  });
+
   it('digest items are bundled and delivered, not lost', async () => {
     // Put omar in football digest mode, then emit a football event that routes to the digest.
     await t.api(omar.token, 'PATCH', '/api/notifications/settings', { deliveryMode: { football: 'digest' }, footballScope: 'all', types: { 'football.kickoff': { enabled: true, channels: ['in_app'] } } });

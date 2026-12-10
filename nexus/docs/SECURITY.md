@@ -84,7 +84,7 @@ Role assignment (`canAssignRole`): owners can assign anything; admins can only m
 
 Discord-side: the bot needs **no Administrator** permission; each guild feature checks the specific Discord permission it needs at run time and `/diagnose` reports what is available. `/diagnose` is allowed to platform admins/moderators or Discord members with *Manage Server*; `/admin` requires platform `admin.view`.
 
-Note: `party.moderate`, `users.manage_admins` and `platform.use` are defined but not separately enforced by the current server (owner-only admin management is enforced through `canAssignRole`).
+Enforcement: `platform.use` in `requireUser`; `party.moderate` lets platform moderators remove members from and end any party; `users.manage_admins` gates assigning admin/owner roles (`canAssignRole`).
 
 ## Privacy by design
 

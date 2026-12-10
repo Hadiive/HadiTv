@@ -31,7 +31,7 @@ function Wizard({ locale, setLocale }: { locale: Locale; setLocale: (l: Locale) 
   const [teamQ, setTeamQ] = useState('');
   const [teamResults, setTeamResults] = useState<TeamRef[]>([]);
   const [preset, setPreset] = useState<Preset>('balanced');
-  const [privacy, setPrivacy] = useState(prefs?.privacy ?? { historyEnabled: true, showActivity: true, hideCurrentlyWatching: false, useForGroupRecs: true, allowVoiceRadar: false });
+  const [privacy, setPrivacy] = useState(prefs?.privacy ?? { historyEnabled: true, searchHistoryEnabled: true, showActivity: true, hideCurrentlyWatching: false, useForGroupRecs: true, allowVoiceRadar: false });
   const [spoiler, setSpoiler] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -161,7 +161,7 @@ function Wizard({ locale, setLocale }: { locale: Locale; setLocale: (l: Locale) 
       body: (
         <>
           <Setting title={t('حفظ سجل المشاهدة', 'Keep watch history')} desc={t('لك وحدك. المشرفون لا يرونه.', 'Only for you. Admins cannot see it.')}>
-            <Switch checked={privacy.historyEnabled} onChange={(v) => setPrivacy({ ...privacy, historyEnabled: v })} label="history" />
+            <Switch checked={privacy.historyEnabled} onChange={(v) => setPrivacy({ ...privacy, historyEnabled: v, searchHistoryEnabled: v })} label="history" />
           </Setting>
           <Setting title={t('إظهار نشاطي للأصدقاء', 'Show my activity to friends')} desc={t('مثل: "سارة في جلسة مشاهدة الآن"', 'e.g. "Sara is in a watch party now"')}>
             <Switch checked={privacy.showActivity} onChange={(v) => setPrivacy({ ...privacy, showActivity: v })} label="activity" />

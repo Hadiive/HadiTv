@@ -201,6 +201,11 @@ export class UserService {
     if (!parsed.data.privacy.historyEnabled && current.privacy.historyEnabled) {
       await this.audit.log('privacy', 'history.disabled', { actorId: userId });
     }
+    if (!parsed.data.privacy.searchHistoryEnabled && current.privacy.searchHistoryEnabled) {
+      // Turning search history off also forgets what was already saved.
+      await this.db.delete(s.searchHistory).where(eq(s.searchHistory.userId, userId));
+      await this.audit.log('privacy', 'search_history.disabled', { actorId: userId });
+    }
     return parsed.data;
   }
 

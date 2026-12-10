@@ -10,7 +10,7 @@ export function footballRoutes(app: FastifyInstance, ctx: Ctx) {
   async function shield(userId: string, matches: Match[]) {
     const prefs = await ctx.users.getPreferences(userId);
     // Spoiler protection is enforced server-side: hidden data never reaches the client.
-    return matches.map((m) => (spoilerFor(prefs, m.id) ? { ...redactMatch(m), spoilerHidden: true } : m));
+    return matches.map((m) => (spoilerFor(prefs, m.id, ctx.now()) ? { ...redactMatch(m), spoilerHidden: true } : m));
   }
 
   app.get('/api/football/day', async (req) => {
@@ -18,7 +18,7 @@ export function footballRoutes(app: FastifyInstance, ctx: Ctx) {
     const prefs = await ctx.users.getPreferences(u.id);
     const q = parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), offset: z.coerce.number().int().min(-7).max(14).optional(), tz: z.string().max(64).optional() }), req.query);
     const tz = q.tz ?? prefs.timezone;
-    const date = q.date ?? localDate(new Date(), tz, q.offset ?? 0);
+    const date = q.date ?? localDate(new Date(ctx.now()), tz, q.offset ?? 0);
     const day = await ctx.football.day(date, tz);
     const follows = await ctx.football.follows(u.id);
     const followed = new Set(follows.map((f) => f.refId));
@@ -33,7 +33,7 @@ export function footballRoutes(app: FastifyInstance, ctx: Ctx) {
     const { match, stale } = await ctx.football.match(id);
     if (!match) throw notFound('match');
     const [shown] = await shield(u.id, [match]);
-    return { match: shown, stale, fetchedAt: new Date().toISOString() };
+    return { match: shown, stale, fetchedAt: new Date(ctx.now()).toISOString() };
   });
 
   app.post('/api/football/match/:id/reveal', async (req) => {

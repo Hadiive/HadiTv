@@ -7,7 +7,7 @@ _State as of 2026-12-09 (v0.1.0)._
 | Area | Status |
 |---|---|
 | `packages/shared` | ✅ 32 unit tests. |
-| `apps/server` | ✅ 57 tests (integration against PostgreSQL + regressions + SSRF). Migration `drizzle/0000_init.sql`. |
+| `apps/server` | ✅ 59 tests (integration against PostgreSQL + regressions + SSRF). Migration `drizzle/0000_init.sql`. |
 | `apps/web` | ✅ Web app, PWA (manifest, icons, service worker for push), Discord Activity bootstrap. 11 Playwright e2e flows. |
 | Discord bot | ✅ 23 slash commands + `/launch` entry point, panels, `/diagnose`, `/admin`, registration CLI. Not tested against real Discord. |
 | Deployment | ✅ `Dockerfile`, `docker-compose.yml` (app + PostgreSQL + Caddy), `docker-compose.media.yml`, `deploy/Caddyfile`, `.env.example`, `scripts/setup.mjs` wizard. |

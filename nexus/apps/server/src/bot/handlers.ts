@@ -213,7 +213,7 @@ export function registerHandlers(client: Client, ctx: Ctx) {
       case 'football':
       case 'matches': {
         const offset = Number(i.options.getString('day') ?? '0');
-        const date = localDate(new Date(), prefs.timezone, offset);
+        const date = localDate(new Date(ctx.now()), prefs.timezone, offset);
         const day = await ctx.football.day(date, prefs.timezone);
         const lines = day.matches.slice(0, 20).map((m) => matchLine(m, prefs, locale));
         const embed = new EmbedBuilder()

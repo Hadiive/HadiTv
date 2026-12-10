@@ -23,9 +23,9 @@ Server integration tests need PostgreSQL. They use `TEST_DATABASE_URL` (default 
 - **Compatibility (4):** container detection; incompatibility reasons; HLS via hls.js and Activity host mapping; SRT conversion / ASS unsupported.
 - **RBAC (1):** permission matrix.
 
-### `apps/server` — 57 tests
+### `apps/server` — 59 tests
 
-`test/api.test.ts` (23 integration), `test/fixes.test.ts` (5 regressions: order-independent event ids, `unread=false`, non-member source flag, co-host assignment, digest bundling), `test/ssrf.test.ts` (29: blocked/allowed address families incl. IPv4-mapped IPv6, NAT64, 6to4; refusal of loopback URLs).
+`test/api.test.ts` (23 integration), `test/fixes.test.ts` (7 regressions: order-independent event ids, `unread=false`, non-member source flag, co-host assignment, separate search-history switch, platform moderator powers, digest bundling), `test/ssrf.test.ts` (29: blocked/allowed address families incl. IPv4-mapped IPv6, NAT64, 6to4; refusal of loopback URLs).
 
 Integration tests by area:
 - **Auth & security (6):** unauthenticated calls rejected; forged bearer rejected; CSRF required for cookie writes; cross-site Origin rejected; `/api/config` leaks no secrets; security headers present.
@@ -45,16 +45,16 @@ dev-persona login + onboarding + RTL home with demo labels · watchlist · admin
 - External providers against live APIs (TMDB, TVmaze, football providers, Real-Debrid, addons).
 - Real Web Push delivery; load-shedding under real load.
 
-## Results (2026-12-09, final run)
+## Results (2026-12-10, final run)
 
 | Suite | Result |
 |---|---|
 | `pnpm typecheck` | ✅ clean (shared, server, web) |
 | `pnpm lint` | ✅ 0 errors, 0 warnings |
 | `pnpm test` — shared | ✅ 32 / 32 |
-| `pnpm test` — server | ✅ 57 / 57 |
+| `pnpm test` — server | ✅ 59 / 59 |
 | `pnpm test:e2e` | ✅ 11 / 11 |
 | `pnpm build` | ✅ web + server |
 | Docker | ✅ image built (sandbox variant: `apt-get` step skipped because Debian mirrors were blocked there); `docker compose up` → PostgreSQL healthy, app healthy, Caddy served the app over HTTPS; dev login correctly unavailable in production |
 
-Bugs found by these runs and fixed: `useT()` identity change caused a request loop on the party page (hundreds of requests/min); `@fastify/static` `setHeaders` crash in production serving; IP-keyed rate limit would throttle friends sharing one home connection; Caddy active health checks gave up to 30 s of 503 after each app restart; empty `KEY=` values in `.env` failed validation.
+Bugs found by these runs and fixed: `useT()` identity change caused a request loop on the party page (hundreds of requests/min); `@fastify/static` `setHeaders` crash in production serving; IP-keyed rate limit would throttle friends sharing one home connection; Caddy active health checks gave up to 30 s of 503 after each app restart; empty `KEY=` values in `.env` failed validation; the football day view mixed the real clock with the app clock (found when the date rolled over — all handlers now use `ctx.now()`).

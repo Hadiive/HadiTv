@@ -57,10 +57,10 @@ export function redactMatch(m: Match): Match {
   };
 }
 
-export function spoilerFor(prefs: Preferences, matchId: string): boolean {
+export function spoilerFor(prefs: Preferences, matchId: string, now = Date.now()): boolean {
   const sp = prefs.spoiler;
   if (!sp.enabled) return false;
-  if (sp.until && new Date(sp.until) <= new Date()) return false;
+  if (sp.until && Date.parse(sp.until) <= now) return false;
   return !sp.revealedMatchIds.includes(matchId);
 }
 
@@ -71,7 +71,12 @@ export class FootballService {
   private lastDetailPoll = new Map<string, number>();
   shedLoad = false;
 
-  constructor(private readonly db: DB, private readonly cache: Cache, private readonly providers: ProviderRegistry) {}
+  constructor(
+    private readonly db: DB,
+    private readonly cache: Cache,
+    private readonly providers: ProviderRegistry,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   setEmitter(fn: (e: NotificationEvent) => Promise<void>) {
     this.emit = fn;
@@ -91,9 +96,9 @@ export class FootballService {
       const key = `fb:day:${p.id}:${date}:${timezone}`;
       const prev = await this.cache.get<Match[]>(key);
       const live = prev?.value.some(isLiveish) ?? false;
-      const soon = prev?.value.some((m) => m.status === 'scheduled' && Date.parse(m.kickoff) - Date.now() < 20 * 60_000 && Date.parse(m.kickoff) > Date.now() - 3 * 3600_000) ?? false;
+      const soon = prev?.value.some((m) => m.status === 'scheduled' && Date.parse(m.kickoff) - this.now() < 20 * 60_000 && Date.parse(m.kickoff) > this.now() - 3 * 3600_000) ?? false;
       const idle = p.idlePollSeconds ?? 15 * 60;
-      const isToday = date === localDate(new Date(), timezone);
+      const isToday = date === localDate(new Date(this.now()), timezone);
       // Other days change rarely: refresh them 3× less often than today.
       const ttl = live ? p.livePollSeconds : soon ? Math.max(60, p.livePollSeconds) : isToday ? idle : idle * 3;
       try {
@@ -215,7 +220,7 @@ export class FootballService {
 
   // ---------- live tick: diff snapshots → idempotent events ----------
 
-  async tick(now = Date.now()): Promise<{ checked: number; emitted: number }> {
+  async tick(now = this.now()): Promise<{ checked: number; emitted: number }> {
     const tz = 'Asia/Riyadh';
     const dates = [localDate(new Date(now), tz, -1), localDate(new Date(now), tz), localDate(new Date(now), tz, 1)];
     const matches: Match[] = [];

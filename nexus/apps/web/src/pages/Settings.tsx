@@ -115,7 +115,8 @@ function Privacy() {
     <>
       <div className="notice" style={{ marginBottom: 14 }}>🔒 {t('سجل مشاهدتك وتقدمك ومكتبتك خاصة بك. لا يستطيع المشرفون رؤيتها، ولا تُشارك مع أحد.', 'Your history, progress and library are private. Admins cannot see them, and they are never shared.')}</div>
       <div className="card">
-        <Setting title={t('حفظ سجل المشاهدة والبحث', 'Save watch & search history')} desc={t('عند الإيقاف: يُحفظ موضع التوقف فقط لتستكمل المشاهدة', 'When off: only your resume position is kept')}><Switch checked={pv.historyEnabled} onChange={(v) => set({ historyEnabled: v })} label="history" /></Setting>
+        <Setting title={t('حفظ سجل المشاهدة', 'Save watch history')} desc={t('عند الإيقاف: يُحفظ موضع التوقف فقط لتستكمل المشاهدة', 'When off: only your resume position is kept')}><Switch checked={pv.historyEnabled} onChange={(v) => set({ historyEnabled: v })} label="history" /></Setting>
+        <Setting title={t('حفظ سجل البحث', 'Save search history')} desc={t('عند الإيقاف تُمسح عمليات البحث المحفوظة', 'Turning it off deletes saved searches')}><Switch checked={pv.searchHistoryEnabled} onChange={(v) => set({ searchHistoryEnabled: v })} label="search-history" /></Setting>
         <Setting title={t('إظهار نشاطي للأصدقاء', 'Show my activity to friends')}><Switch checked={pv.showActivity} onChange={(v) => set({ showActivity: v })} label="activity" /></Setting>
         <Setting title={t('إخفاء اسم ما أشاهده', 'Hide what I am watching')}><Switch checked={pv.hideCurrentlyWatching} onChange={(v) => set({ hideCurrentlyWatching: v })} label="hide" /></Setting>
         <Setting title={t('المساهمة في اقتراحات المجموعة', 'Contribute to group picks')} desc={t('ذوق مجمّع فقط', 'Aggregated taste only')}><Switch checked={pv.useForGroupRecs} onChange={(v) => set({ useForGroupRecs: v })} label="group" /></Setting>

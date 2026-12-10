@@ -24,6 +24,10 @@ First release.
 - **Deployment:** Docker image (with PostgreSQL 17 client tools), compose for lightweight and media modes, Caddy with automatic HTTPS, `.env.example`, interactive setup wizard (generates secrets and VAPID keys).
 - **Quality:** ESLint (incl. React hooks rules), Playwright end-to-end suite, SSRF tests.
 
+### Changed
+- Search history has its own privacy switch, separate from watch history.
+- Platform moderators can remove members from and end any party.
+
 ### Fixed (found during final testing)
 - Party page request loop caused by an unstable translation function.
 - Production static serving crash (`setHeaders`).

@@ -51,7 +51,7 @@ const RANK: Record<Role, number> = { guest: 0, member: 1, moderator: 2, admin: 3
 
 /** Can `actor` assign `target` role to someone currently holding `current`? */
 export function canAssignRole(actor: Role, current: Role, target: Role): boolean {
-  if (actor === 'owner') return true;
+  if (can(actor, 'users.manage_admins')) return true;
   if (!can(actor, 'users.manage')) return false;
   // Admins can't touch owners/admins or promote to admin/owner.
   return RANK[current] < RANK.admin && RANK[target] < RANK.admin;

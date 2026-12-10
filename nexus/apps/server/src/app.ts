@@ -113,7 +113,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
 
   const catalog = new CatalogService(db, cfg, cache, providers);
   const recs = new RecommendationService(catalog, library, users);
-  const football = new FootballService(db, cache, providers);
+  const football = new FootballService(db, cache, providers, opts.now);
   football.setEmitter(async (e) => void (await notifications.emit(e)));
   const parties = new PartyService(db, hub, opts.now);
   const monitor = new LoadMonitor(database.pool, path.resolve(cfg.BACKUP_DIR, '..'));
@@ -126,7 +126,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   notifications.registerSender(new DiscordDmSender(bridge, cfg.PUBLIC_URL));
   notifications.registerSender(webpush);
 
-  const ctx: Ctx = { cfg, database, db, cache, box, log: app.log, providers, hub, audit, users, library, catalog, recs, football, notifications, parties, monitor, backups, scheduler, webpush, discord: bridge, guild, startedAt: new Date() };
+  const ctx: Ctx = { cfg, now: opts.now ?? Date.now, database, db, cache, box, log: app.log, providers, hub, audit, users, library, catalog, recs, football, notifications, parties, monitor, backups, scheduler, webpush, discord: bridge, guild, startedAt: new Date() };
 
   parties.setHooks({
     emit: async (e) => void (await notifications.emit(e)),

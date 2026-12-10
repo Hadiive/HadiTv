@@ -12,9 +12,9 @@ Status legend: ✅ done · 🚧 in progress · 🗓️ planned. Future items are
 
 ## v0.2 — Polish
 - 🗓️ Verify against real Discord / TMDB / football providers once keys exist; fix what reality shows.
-- 🗓️ Separate switches for search history and watch history.
 - 🗓️ Persisted job queue using the existing `jobs` table.
-- 🗓️ Enforce `party.moderate` / `platform.use` permissions separately.
+- ✅ Separate switches for search and watch history (turning search history off deletes saved searches).
+- ✅ `party.moderate` (platform moderators can remove members from and end any party), `platform.use` and `users.manage_admins` enforced.
 
 ## v0.3 — Media & resilience
 - 🗓️ Optional transcoding/remux in media mode.

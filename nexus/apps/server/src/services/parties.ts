@@ -11,6 +11,7 @@ import {
   type PartyView,
   type PartyVote,
   type PlaybackState,
+  can,
 } from '@nexus/shared';
 import type { DB } from '../db/client.js';
 import * as s from '../db/schema.js';
@@ -335,6 +336,12 @@ export class PartyService {
     return (await this.memberRow(p.id, userId))?.role ?? null;
   }
 
+  /** Platform moderators (party.moderate) may kick members or end any party, e.g. to stop abuse. */
+  private async isPlatformModerator(userId: string) {
+    const u = await this.db.query.users.findFirst({ where: eq(s.users.id, userId), columns: { role: true, status: true } });
+    return !!u && u.status === 'active' && can(u.role, 'party.moderate');
+  }
+
   private assertConnected(p: PartyRow, userId: string) {
     if (!this.hub.isConnected(p.id, userId)) throw forbidden('join the party first');
   }
@@ -549,7 +556,8 @@ export class PartyService {
   async kick(partyId: string, userId: string, target: string) {
     const p = await this.get(partyId);
     const role = await this.role(p, userId);
-    if (role !== 'host' && role !== 'cohost') throw forbidden('host only');
+    const moderator = role !== 'host' && role !== 'cohost' && (await this.isPlatformModerator(userId));
+    if (role !== 'host' && role !== 'cohost' && !moderator) throw forbidden('host only');
     if (target === p.hostId) throw forbidden('cannot kick the host');
     if (role === 'cohost' && (await this.role(p, target)) === 'cohost') throw forbidden('only the host can remove a co-host');
     await this.db.update(s.partyMembers).set({ banned: true, leftAt: new Date() }).where(and(eq(s.partyMembers.partyId, partyId), eq(s.partyMembers.userId, target)));
@@ -581,7 +589,7 @@ export class PartyService {
 
   async end(partyId: string, userId: string | null) {
     const p = await this.get(partyId);
-    if (userId && p.hostId !== userId) throw forbidden('host only');
+    if (userId && p.hostId !== userId && !(await this.isPlatformModerator(userId))) throw forbidden('host only');
     await this.db.update(s.parties).set({ status: 'ended', endedAt: new Date() }).where(eq(s.parties.id, partyId));
     const l = this.live.get(partyId);
     clearTimeout(l?.countdownTimer);

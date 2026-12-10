@@ -81,6 +81,7 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
 export function requireUser(req: FastifyRequest): UserRow {
   if (!req.user) throw unauthorized();
   if (req.user.status !== 'active') throw forbidden(req.user.status === 'pending' ? 'account_pending' : 'account_disabled');
+  if (!can(req.user.role, 'platform.use')) throw forbidden('insufficient role');
   return req.user;
 }
 

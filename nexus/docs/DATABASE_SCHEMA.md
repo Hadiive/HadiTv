@@ -61,7 +61,7 @@ Per-user resume points, independent of parties. PK `(user_id, title_id, season, 
 `id` bigserial PK, `user_id` → users (cascade), `title_id`, `season`, `episode`, `seconds_watched`, `completed`, `party_id` (uuid, no FK), `snapshot`, `watched_at`. Index `(user_id, watched_at)`. Written only if `privacy.historyEnabled`.
 
 ### `search_history`
-`id` bigserial PK, `user_id` → users (cascade), `query`, `created_at`. Written only if `privacy.historyEnabled` and query ≥ 2 chars.
+`id` bigserial PK, `user_id` → users (cascade), `query`, `created_at`. Written only if `privacy.searchHistoryEnabled` and query ≥ 2 chars.
 
 ### `football_follows`
 PK `(user_id, kind, ref_id)`; `kind` = `team | competition`; `name`, `crest`, `created_at`. Index `(kind, ref_id)`.

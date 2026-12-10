@@ -42,8 +42,8 @@ export function catalogRoutes(app: FastifyInstance, ctx: Ctx) {
     if (want('because_you_watched')) tasks.push(ctx.recs.becauseYouWatched(u.id, locale).then((r) => void (sections.because_you_watched = r ? { seed: r.seed, items: decorate(r.items) } : null)));
     if (want('football_today') || want('live_matches')) {
       tasks.push(
-        ctx.football.day(localDate(new Date(), prefs.timezone), prefs.timezone).then((d) => {
-          const matches = d.matches.map((m) => (spoilerFor(prefs, m.id) ? { ...redactMatch(m), spoilerHidden: true } : m));
+        ctx.football.day(localDate(new Date(ctx.now()), prefs.timezone), prefs.timezone).then((d) => {
+          const matches = d.matches.map((m) => (spoilerFor(prefs, m.id, ctx.now()) ? { ...redactMatch(m), spoilerHidden: true } : m));
           sections.football_today = { matches: matches.slice(0, 20), updatedAt: d.updatedAt, stale: d.stale, emptyReason: d.emptyReason };
           sections.live_matches = matches.filter((m) => m.status === 'live' || m.status === 'half_time');
         }),
@@ -114,7 +114,7 @@ export function catalogRoutes(app: FastifyInstance, ctx: Ctx) {
       q.scope === 'football' ? Promise.resolve({ titles: [], people: [], stale: false }) : ctx.catalog.search(q.q, { locale: prefs.locale, kind: q.kind as Kind | undefined }),
       q.scope === 'titles' ? Promise.resolve([]) : ctx.football.searchTeams(q.q).catch(() => []),
     ]);
-    if (prefs.privacy.historyEnabled && q.q.trim().length >= 2) {
+    if (prefs.privacy.searchHistoryEnabled && q.q.trim().length >= 2) {
       await ctx.db.insert(s.searchHistory).values({ userId: u.id, query: q.q.trim().slice(0, 100) });
     }
     return { titles: decorate(titles.titles), people: titles.people, teams, stale: titles.stale };

@@ -22,6 +22,8 @@ import type { GuildService } from './services/guild.js';
 
 export interface Ctx {
   cfg: Config;
+  /** The app clock (injectable for tests). Use it instead of Date.now() in request handlers. */
+  now: () => number;
   database: Database;
   db: DB;
   cache: Cache;
