@@ -18,7 +18,7 @@ NEXUS+ منصة خاصة يديرها مالكها لمجموعة صغيرة م�
 | **التفضيلات:** اللغة، والمنطقة الزمنية، والاهتمامات، وترتيب الصفحة الرئيسية، وإعدادات التشغيل والخصوصية ومنع حرق النتائج | لتخصيص تجربتك. |
 | **مكتبتك:** قائمة المشاهدة، والمفضلة، والمخفي، والمتابعة، والتقييمات | لعرضها لك وتحسين الاقتراحات. |
 | **مكان التوقف** لكل فيلم أو حلقة | لتكمل من حيث توقفت. يُحفظ حتى لو أوقفت السجل، ويمكنك حذفه. |
-| **سجل المشاهدة وسجل البحث** | للاقتراحات ولـ«لأنك شاهدت». **لا يُحفظان إطلاقًا إذا أوقفت «حفظ السجل».** |
+| **سجل المشاهدة وسجل البحث** | للاقتراحات ولـ«لأنك شاهدت». **لكل منهما مفتاح مستقل: «حفظ سجل المشاهدة» و«حفظ سجل البحث». عند إيقاف أي منهما لا يُحفظ إطلاقًا، وإيقاف سجل البحث يمسح المحفوظ منه.** |
 | **المتابعات:** الفرق والدوريات والأصدقاء | للتنبيهات وترتيب المباريات. |
 | **الإشعارات** وإعداداتها وقواعدها، وحالة قنوات التوصيل، واشتراكات إشعارات المتصفح | لتوصيل التنبيهات حسب اختيارك، ولتعرض لك سبب عدم إرسال أي تنبيه. |
 | **الجلسات الجماعية:** الجلسات التي أنشأتها أو انضممت إليها وحالة التشغيل | لتشغيل المشاهدة الجماعية. **رسائل الدردشة لا تُحفظ أبدًا**، فهي تُمرَّر لحظيًا فقط. |
@@ -87,7 +87,7 @@ NEXUS+ is a private platform operated by its owner for a small group of friends,
 | **Preferences:** language, time zone, interests, home layout, playback, privacy and spoiler settings | Personalisation. |
 | **Library:** watchlist, favourites, hidden, followed titles, ratings | Show them to you and improve suggestions. |
 | **Resume points** per film/episode | Continue where you stopped. Kept even with history off; you can delete them. |
-| **Watch and search history** | Recommendations and "because you watched". **Not recorded at all if you turn history off.** |
+| **Watch and search history** | Recommendations and "because you watched". **Each has its own switch (watch history, search history); when off, nothing is recorded, and turning search history off deletes saved searches.** |
 | **Follows:** teams, competitions, friends | Notifications and match ordering. |
 | **Notifications**, their settings and rules, channel status, push subscriptions | Deliver alerts as you choose and show why something was not sent. |
 | **Watch parties** you created/joined and playback state | Run synchronised parties. **Chat messages are never stored** — relayed live only. |
