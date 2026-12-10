@@ -67,7 +67,10 @@ const prod = mode === '1';
 let domain = '';
 let publicUrl = 'http://localhost:5173';
 if (prod) {
-  domain = await ask('الدومين (بدون https)، مثل nexus.example.com — يجب أن يشير إلى IP الخادم', 'Domain (no https), e.g. nexus.example.com — must point at the server IP', old.DOMAIN ?? '', {
+  // install-vps.sh passes NEXUS_DEFAULT_DOMAIN=<ip>.sslip.io: a free name that already points at this server.
+  const suggested = old.DOMAIN ?? process.env.NEXUS_DEFAULT_DOMAIN ?? '';
+  if (process.env.NEXUS_DEFAULT_DOMAIN) say(`ما عندك دومين؟ اضغط Enter لاستخدام الرابط المجاني ${process.env.NEXUS_DEFAULT_DOMAIN}`, `No domain? Press Enter to use the free name ${process.env.NEXUS_DEFAULT_DOMAIN}`);
+  domain = await ask('الدومين (بدون https)، مثل nexus.example.com — يجب أن يشير إلى IP الخادم', 'Domain (no https), e.g. nexus.example.com — must point at the server IP', suggested, {
     validate: (v) => (/^(?=.{4,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/i.test(v) ? null : 'دومين غير صالح / invalid domain'),
   });
   publicUrl = `https://${domain.toLowerCase()}`;

@@ -185,3 +185,14 @@ curl https://nexus.example.com/api/health
 | الصفحات تعمل لكن الأفلام فارغة | أضف `TMDB_READ_TOKEN`، أو فعّل `ENABLE_DEMO_CONTENT=true`. صفحة الحالة توضح سبب كل قسم فارغ. |
 | البوت لا يرد | تأكد من `DISCORD_BOT_TOKEN` ومن تسجيل الأوامر، ثم راجع السجل. |
 | الخادم بطيء | لوحة الإدارة ← البنية التحتية. عند الضغط الشديد توقف المنصة المهام الثانوية وتمنع إنشاء جلسات جديدة مؤقتًا، وتنبّه المسؤولين. |
+
+## Oracle Cloud المجاني (بأمر واحد)
+
+1. أنشئ Instance بنظام **Ubuntu 22.04 أو 24.04**. إذا ظهر خطأ **Out of capacity** مع Ampere A1، اختر الشكل **VM.Standard.E2.1.Micro** (مجاني دائمًا) أو جرّب Availability Domain أخرى.
+2. في **Networking ← Virtual Cloud Network ← Security List** أضف قاعدتي Ingress: المصدر `0.0.0.0/0`، TCP، المنفذ `80` ثم `443`.
+3. ادخل الخادم (زر **Cloud Shell** أو SSH) والصق:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Hadiive/HadiTv/claude/relaxed-heisenberg-wu7y0d/nexus/scripts/install-vps.sh -o install.sh && bash install.sh
+   ```
+   السكربت يضيف ذاكرة swap، ويثبّت Docker، ويفتح المنافذ داخل الخادم، ويشغّل معالج الإعداد ثم المنصة. إذا لم يكن لديك دومين اضغط Enter ليستخدم رابطًا مجانيًا مثل `129-151-10-20.sslip.io` مع HTTPS تلقائي.
+4. أعد تشغيل السكربت نفسه لاحقًا للتحديث.
