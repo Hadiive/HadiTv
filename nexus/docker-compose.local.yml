@@ -1,0 +1,12 @@
+# Overlay for running on your own computer (Windows/Mac/Linux with Docker Desktop):
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+# No Caddy/HTTPS: the app is served on http://localhost:8080, reachable from THIS computer only.
+services:
+  app:
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      TRUST_PROXY: "false"
+    ports:
+      - "127.0.0.1:8080:8080"
+  caddy:
+    profiles: ["vps"]   # not started locally

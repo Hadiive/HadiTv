@@ -32,6 +32,8 @@ docker compose up -d --build  # app + PostgreSQL + Caddy (automatic HTTPS)
 docker compose -f docker-compose.yml -f docker-compose.media.yml up -d --build
 ```
 
+On your own PC (Windows/Mac, Docker Desktop): double-click `start-windows.bat` or run `./start-local.sh` — see [docs/RUN_ON_PC_AR.md](docs/RUN_ON_PC_AR.md).
+
 See [docs/VPS_SETUP_AR.md](docs/VPS_SETUP_AR.md) (Arabic, step by step) and [docs/DISCORD_SETUP_AR.md](docs/DISCORD_SETUP_AR.md).
 
 ### Development
